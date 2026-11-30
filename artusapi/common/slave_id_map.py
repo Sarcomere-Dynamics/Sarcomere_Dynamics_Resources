@@ -1,3 +1,13 @@
+# Sarcomere Dynamics Software License Notice
+# ------------------------------------------
+# This software is developed by Sarcomere Dynamics Inc.
+# for use with the ARTUS family of robotic products.
+#
+# Copyright (c) 2023-2026, Sarcomere Dynamics Inc. All rights reserved.
+#
+# Licensed under the Sarcomere Dynamics Software License.
+# See the LICENSE file in the repository for full details.
+
 """
 Maps logical robot variant (robot_type + hand) to the uint8 value exposed in the
 ``slave_id_reg`` Modbus register. Firmware must report the same values.

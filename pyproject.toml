@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "artusapi"
-version = "3.0.0"
+version = "3.0.1"
 description = "ArtusAPI for controlling ARTUS robots by Sarcomere Dynamics Inc."
 readme = "README.md"
 license-files = ["LICENSE"]
@@ -30,8 +30,6 @@ classifiers = [
     "Development Status :: 4 - Beta",
     "Environment :: Web Environment",
     "Programming Language :: Python :: 3 :: Only",
-    "Programming Language :: Python :: 3.10",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
@@ -43,8 +41,12 @@ dependencies = [
     "pymodbus>=3.5.0",
     "pyserial>=3.5",
     "pyyaml>=6.0.3",
-    "ruff>=0.16.7",
     "tqdm>=4.70.1",
+]
+
+[dependency-groups]
+dev = [
+    "ruff>=0.16.7",
 ]
 
 [project.urls]

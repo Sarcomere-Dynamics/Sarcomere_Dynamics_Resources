@@ -10,7 +10,7 @@
 
 import logging
 import struct
-from typing import Any
+from typing import Any, ClassVar
 
 from ..common.modbus_map import ModbusMap
 
@@ -31,8 +31,16 @@ class CommandHandler(ModbusMap):
         commands: Mapping of command name to its opcode byte.
         num_joints: Number of joints on the connected hand, used to
             validate/trim decoded feedback lists.
+        target_field_by_feedback_key: FC 0x17 pairs, mapping the feedback
+            block read to ``(target field written, joint attribute)``.
         logger: Logger used for warnings/info about this command builder.
     """
+
+    target_field_by_feedback_key: ClassVar[dict[str, tuple[str, str]]] = {
+        "feedback_position_start_reg": ("position", "target_angle"),
+        "feedback_velocity_start_reg": ("velocity", "target_velocity"),
+        "feedback_force_start_reg": ("force", "target_force"),
+    }
 
     def __init__(self, num_joints, logger=None):
         """Initializes the command builder for a hand with the given joint count.

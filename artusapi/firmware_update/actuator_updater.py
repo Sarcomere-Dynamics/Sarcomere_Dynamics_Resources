@@ -98,7 +98,8 @@ class ActuatorUpdater:
                         return False
                     case ActuatorState.ACTUATOR_FLASHING.value:
                         self.logger.info("Erasing Flash..")
-            except Exception as e:
+            # Deliberately broad: a failed poll must never abort a flash in progress.
+            except Exception as e:  # noqa: BLE001
                 self.logger.error(f"Error checking robot state: {e}")
                 continue
             time.sleep(5)

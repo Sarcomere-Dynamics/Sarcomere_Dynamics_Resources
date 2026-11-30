@@ -52,7 +52,7 @@ Compatibility with ARTUS Talos, ARTUS Scorpion, ARTUS Dex, and future products i
 
 Before using the ARTUS Lite's digital IO functionality to communicate with a robotic arm, there are two steps that need to be done.
 
-1. Users must set the grasps that they want to call. This is done through the UI or general_example.py, using the `save_grasp_onhand` command. This command will save the last command sent to the hand in the designated position specified (1-6) on the SD card and persist through resets.
+1. Users must set the grasps that they want to call. This is done through the UI, using the `save_grasp_onhand` command. This command will save the last command sent to the hand in the designated position specified (1-6) on the SD card and persist through resets.
 2. Users can use the `execute_grasp` command to call the grasps through the API.
 3. Users can print to the terminal all 6 grasps saved to the SD Card using `get_saved_grasps_onhand`
 

@@ -1,3 +1,13 @@
+# Sarcomere Dynamics Software License Notice
+# ------------------------------------------
+# This software is developed by Sarcomere Dynamics Inc.
+# for use with the ARTUS family of robotic products.
+#
+# Copyright (c) 2023-2026, Sarcomere Dynamics Inc. All rights reserved.
+#
+# Licensed under the Sarcomere Dynamics Software License.
+# See the LICENSE file in the repository for full details.
+
 import math
 from enum import Enum
 
@@ -134,7 +144,11 @@ class ModbusMap:  # Artus Generic Modbus Map
         }
 
     def feedback_register_count(
-        self, feedback_reg_key, number_of_joints, number_of_sensors=0, number_of_motors=0
+        self,
+        feedback_reg_key,
+        number_of_joints,
+        number_of_sensors=0,
+        number_of_motors=0,
     ):
         """How many 16-bit holding registers to read for a feedback field.
 

@@ -1,14 +1,18 @@
-"""Packet parity tests for the minimalmodbus -> pymodbus RTU migration (no hardware).
+"""Packet tests for the pymodbus ModbusRTU transport (no hardware).
 
 Two layers of verification:
 
-1. Call-level: both ModbusRTU implementations hand the same function code,
-   register address and payload values to their Modbus library for every
-   CommandType and for reads.
+1. Call-level: ModbusRTU hands the expected function, register address and
+   payload values to pymodbus for every CommandType and for reads.
 
-2. Wire-level: the raw RTU frame minimalmodbus writes to the serial port is
-   byte-identical to the frame pymodbus builds for the same operation
-   (same slave, function code, address, values -> same bytes incl. CRC).
+2. Wire-level: the raw RTU frame pymodbus builds for each operation is
+   byte-identical to a frame assembled here by hand (slave, function code,
+   address, values, CRC), so the bytes on the bus are pinned independently
+   of the library.
+
+These began as parity tests against the minimalmodbus transport that
+pymodbus replaced. That transport has been deleted, so the wire-level check
+now compares against hand-built frames instead.
 """
 
 import unittest
@@ -23,17 +27,6 @@ from pymodbus.pdu.register_message import (
 )
 
 from artusapi.common.modbus_map import CommandType
-
-try:
-    import minimalmodbus  # noqa: F401  archived baseline, no longer a runtime dep
-
-    HAS_MINIMALMODBUS = True
-except ImportError:
-    HAS_MINIMALMODBUS = False
-
-needs_minimalmodbus = unittest.skipUnless(
-    HAS_MINIMALMODBUS, "minimalmodbus not installed (baseline for parity tests)"
-)
 
 SLAVE_ID = 5
 
@@ -93,68 +86,11 @@ def build_pymodbus_frame(kind, address, payload, count=None):
     return framer.buildFrame(pdu)
 
 
-class MinimalmodbusCallCapture:
-    """Run the archived minimalmodbus ModbusRTU against a mocked Instrument."""
-
-    def __init__(self):
-        """Builds the archived minimalmodbus ModbusRTU with its Instrument mocked out."""
-        from artusapi.communication.ModbusRTU.rs485_rtu_minimalmodbus import ModbusRTU
-
-        self.instrument = MagicMock()
-        with patch(
-            "ArtusAPI.communication.ModbusRTU.rs485_rtu_minimalmodbus.minimalmodbus.Instrument",
-            return_value=self.instrument,
-        ):
-            self.rtu = ModbusRTU(port="MOCK", baudrate=115200, slave_address=SLAVE_ID)
-            self.rtu.open()
-
-    def send(self, data, command):
-        """Sends data through the RTU backend and captures the resulting library call.
-
-        Args:
-            data: Command payload as produced by CommandHandler.
-            command: CommandType value identifying the operation.
-
-        Returns:
-            A (kind, address, payload) tuple describing the minimalmodbus call made.
-        """
-        self.instrument.reset_mock()
-        self.rtu.send(data, command, max_retries=1)
-        if self.instrument.write_register.called:
-            kwargs = self.instrument.write_register.call_args.kwargs
-            return ("write_single", kwargs["registeraddress"], kwargs["value"])
-        kwargs = self.instrument.write_registers.call_args.kwargs
-        return ("write_multiple", kwargs["registeraddress"], list(kwargs["values"]))
-
-    def receive(self, data, return_value):
-        """Reads data through the RTU backend and captures the resulting library call.
-
-        Args:
-            data: [start_register, count] pair describing the read.
-            return_value: Value(s) the mocked Instrument should return.
-
-        Returns:
-            A tuple of ((kind, address, count), decoded return value).
-        """
-        self.instrument.reset_mock()
-        # minimalmodbus read_registers always returns a list
-        self.instrument.read_registers.return_value = (
-            return_value if isinstance(return_value, list) else [return_value]
-        )
-        ret = self.rtu.receive(data, max_retries=1)
-        kwargs = self.instrument.read_registers.call_args.kwargs
-        return (
-            "read_holding",
-            kwargs["registeraddress"],
-            kwargs["number_of_registers"],
-        ), ret
-
-
 class PymodbusCallCapture:
-    """Run the pymodbus ModbusRTU against a mocked ModbusSerialClient."""
+    """Run ModbusRTU against a mocked pymodbus serial client."""
 
     def __init__(self):
-        """Builds the pymodbus-backed ModbusRTU with its ModbusSerialClient mocked out."""
+        """Builds ModbusRTU with its pymodbus serial client mocked out."""
         from artusapi.communication.ModbusRTU.modbus_rtu import ModbusRTU
 
         self.client = MagicMock()
@@ -164,10 +100,16 @@ class PymodbusCallCapture:
         self.client.write_register.return_value = ok
         self.client.write_registers.return_value = ok
         with patch(
-            "ArtusAPI.communication.ModbusRTU.rs485_rtu.ModbusSerialClient",
+            "artusapi.communication.ModbusRTU.modbus_rtu.LowLatencySerialClient",
             return_value=self.client,
         ):
-            self.rtu = ModbusRTU(port="MOCK", baudrate=115200, slave_address=SLAVE_ID)
+            self.rtu = ModbusRTU(
+                port="MOCK",
+                baudrate=115200,
+                timeout=0.2,
+                logger=None,
+                slave_address=SLAVE_ID,
+            )
             self.rtu.open()
 
     def send(self, data, command):
@@ -222,36 +164,6 @@ class PymodbusCallCapture:
         assert kwargs.get("device_id") == SLAVE_ID, f"missing/wrong device_id: {kwargs}"
 
 
-@needs_minimalmodbus
-class TestCurrentImplCalls(unittest.TestCase):
-    """Baseline: the archived minimalmodbus backend issues the expected library calls."""
-
-    def setUp(self):
-        """Creates a MinimalmodbusCallCapture for each test."""
-        self.capture = MinimalmodbusCallCapture()
-
-    def test_send_cases(self):
-        """Verifies each SEND_CASES entry produces the expected minimalmodbus library call."""
-        for name, data, command in SEND_CASES:
-            with self.subTest(name=name):
-                self.assertEqual(
-                    self.capture.send(data, command),
-                    expected_library_call(data, command),
-                )
-
-    def test_receive_single_register_returns_int(self):
-        """Verifies reading a single register returns an int via minimalmodbus."""
-        call, ret = self.capture.receive([200, 1], return_value=0x0506)
-        self.assertEqual(call, ("read_holding", 200, 1))
-        self.assertEqual(ret, 0x0506)
-
-    def test_receive_multiple_registers_returns_list(self):
-        """Verifies reading multiple registers returns a list via minimalmodbus."""
-        call, ret = self.capture.receive([201, 10], return_value=list(range(10)))
-        self.assertEqual(call, ("read_holding", 201, 10))
-        self.assertEqual(ret, list(range(10)))
-
-
 class TestPymodbusImplCalls(unittest.TestCase):
     """The new pymodbus backend issues the same library calls."""
 
@@ -288,90 +200,61 @@ class TestPymodbusImplCalls(unittest.TestCase):
         self.assertEqual(call, ("write_multiple", 0, [2, 0x4142, 0x4300]))
 
 
-@needs_minimalmodbus
-class TestCallParity(unittest.TestCase):
-    """Both backends produce identical (kind, address, payload) for every case."""
-
-    def test_send_parity(self):
-        """Verifies both backends produce identical send calls for every SEND_CASES entry."""
-        old = MinimalmodbusCallCapture()
-        new = PymodbusCallCapture()
-        for name, data, command in SEND_CASES:
-            with self.subTest(name=name):
-                self.assertEqual(old.send(data, command), new.send(data, command))
-
-    def test_receive_parity(self):
-        """Verifies both backends produce identical receive calls for every RECEIVE_CASES entry."""
-        old = MinimalmodbusCallCapture()
-        new = PymodbusCallCapture()
-        for name, data in RECEIVE_CASES:
-            ret_val = list(range(data[1])) if data[1] > 1 else 0x0102
-            with self.subTest(name=name):
-                self.assertEqual(old.receive(data, ret_val), new.receive(data, ret_val))
+def crc16(data: bytes) -> bytes:
+    """Modbus RTU CRC-16 (polynomial 0xA001), low byte first."""
+    crc = 0xFFFF
+    for byte in data:
+        crc ^= byte
+        for _ in range(8):
+            crc = (crc >> 1) ^ 0xA001 if crc & 1 else crc >> 1
+    return bytes((crc & 0xFF, crc >> 8))
 
 
-@needs_minimalmodbus
-class TestWireFrameParity(unittest.TestCase):
-    """The bytes minimalmodbus writes to the serial port match pymodbus framing.
+def build_reference_frame(kind, address, payload, count=None):
+    """Raw RTU frame for this operation, assembled by hand from the Modbus spec."""
+    if kind == "write_single":
+        body = bytes([SLAVE_ID, 0x06]) + address.to_bytes(2, "big")
+        body += (payload & 0xFFFF).to_bytes(2, "big")
+    elif kind == "write_multiple":
+        body = bytes([SLAVE_ID, 0x10]) + address.to_bytes(2, "big")
+        body += len(payload).to_bytes(2, "big") + bytes([2 * len(payload)])
+        body += b"".join((v & 0xFFFF).to_bytes(2, "big") for v in payload)
+    elif kind == "read_holding":
+        body = bytes([SLAVE_ID, 0x03]) + address.to_bytes(2, "big")
+        body += count.to_bytes(2, "big")
+    else:
+        raise ValueError(kind)
+    return body + crc16(body)
 
-    minimalmodbus runs against a mocked serial port: we capture the request
-    frame it writes, let the (empty) response raise NoResponseError, and
-    compare the captured bytes against the frame pymodbus builds for the
-    same operation. CRC included.
-    """
 
-    def _capture_minimalmodbus_frame(self, run):
-        """Runs an operation against the real minimalmodbus framing code and captures the raw bytes written.
+class TestWireFrames(unittest.TestCase):
+    """The bytes pymodbus puts on the bus match hand-built Modbus RTU frames."""
 
-        Args:
-            run: Callable invoked with the constructed ModbusRTU instance to
-                trigger the send/receive operation being captured.
-
-        Returns:
-            The raw RTU frame bytes minimalmodbus wrote to the mocked serial port.
-        """
-        import minimalmodbus
-
-        from artusapi.communication.ModbusRTU.rs485_rtu_minimalmodbus import ModbusRTU
-
-        written = []
-        mock_serial = MagicMock()
-        mock_serial.write.side_effect = lambda b: written.append(bytes(b))
-        mock_serial.read.return_value = b""
-        # minimalmodbus caches serial objects per port name; clear it so each
-        # capture gets the fresh mock instead of a previous test's port.
-        getattr(minimalmodbus, "_serialports", {}).clear()
-        # A real Instrument built around a mocked serial port: the genuine
-        # minimalmodbus framing code runs, but bytes land in `written` and the
-        # empty response raises NoResponseError after the request is sent.
-        with patch("minimalmodbus.serial.Serial", return_value=mock_serial):
-            rtu = ModbusRTU(port="MOCK", baudrate=115200, slave_address=SLAVE_ID)
-            rtu.open()
-        with self.assertRaises(minimalmodbus.ModbusException):
-            run(rtu)
-        self.assertTrue(written, "no frame captured")
-        return written[0]
+    def test_crc_reference_vector(self):
+        """Verifies the local CRC against the worked example in the Modbus serial-line spec."""
+        # Modbus over Serial Line V1.02, section 6.2.2: 02 07 -> CRC 0x1241, sent 41 12
+        self.assertEqual(crc16(bytes([0x02, 0x07])), bytes([0x41, 0x12]))
 
     def test_send_frames_match(self):
-        """Verifies minimalmodbus's on-wire send frame matches the frame pymodbus builds, for every SEND_CASES entry."""
+        """Verifies the frame for the call ModbusRTU makes matches the hand-built frame, for every SEND_CASES entry."""
+        capture = PymodbusCallCapture()
         for name, data, command in SEND_CASES:
             with self.subTest(name=name):
-                frame = self._capture_minimalmodbus_frame(
-                    lambda rtu: rtu.send(data, command, max_retries=1)
+                kind, address, payload = capture.send(data, command)
+                self.assertEqual(
+                    build_pymodbus_frame(kind, address, payload),
+                    build_reference_frame(kind, address, payload),
                 )
-                kind, address, payload = expected_library_call(data, command)
-                self.assertEqual(frame, build_pymodbus_frame(kind, address, payload))
 
     def test_read_frames_match(self):
-        """Verifies minimalmodbus's on-wire read frame matches the frame pymodbus builds, for every RECEIVE_CASES entry."""
+        """Verifies the frame for the read ModbusRTU makes matches the hand-built frame, for every RECEIVE_CASES entry."""
+        capture = PymodbusCallCapture()
         for name, data in RECEIVE_CASES:
             with self.subTest(name=name):
-                frame = self._capture_minimalmodbus_frame(
-                    lambda rtu: rtu.receive(data, max_retries=1)
-                )
+                (kind, address, count), _ = capture.receive(data, [0] * data[1])
                 self.assertEqual(
-                    frame,
-                    build_pymodbus_frame("read_holding", data[0], None, count=data[1]),
+                    build_pymodbus_frame(kind, address, None, count=count),
+                    build_reference_frame(kind, address, None, count=count),
                 )
 
 

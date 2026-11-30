@@ -72,6 +72,10 @@ class CommunicationHandler:
 
         self.ntrips = 0
 
+        # Optional artusapi.debug.TimingRecorder; None keeps the bus calls untimed.
+        self.timing = None
+        self._reg_names = {v: k for k, v in ModbusMap().modbus_reg_map.items()}
+
     def _setup_communication(self):
         """Instantiates the concrete communicator for `communication_method`.
 
@@ -118,7 +122,20 @@ class CommunicationHandler:
             command_type: CommandType enum value selecting which Modbus
                 write operation the underlying transport should perform.
         """
-        self.communication_client.send(data, command_type)
+        if self.timing is None:
+            return self.communication_client.send(data, command_type)
+
+        if command_type == CommandType.TARGET_COMMAND.value:
+            write_start, write_values = data[0], data[1:]
+        else:
+            write_start, write_values = 0, data
+        return self._timed_call(
+            self.communication_client.send,
+            (data, command_type),
+            op="write",
+            write_start=write_start,
+            write_values=write_values,
+        )
 
     def receive_data(
         self,
@@ -135,7 +152,17 @@ class CommunicationHandler:
         Returns:
             A single int if one register was read, otherwise a list of ints.
         """
-        return self.communication_client.receive([start, amount_dat])
+        if self.timing is None:
+            return self.communication_client.receive([start, amount_dat])
+
+        return self._timed_call(
+            self.communication_client.receive,
+            ([start, amount_dat],),
+            op="read",
+            read_start=start,
+            read_count=amount_dat,
+            reg_key=self._reg_names.get(start),
+        )
 
     def send_receive_data(
         self, read_start: int, read_count: int, write_start: int, values: list
@@ -151,9 +178,65 @@ class CommunicationHandler:
         Returns:
             A single int if one register was read, otherwise a list of ints.
         """
-        return self.communication_client.send_receive(
-            read_start, read_count, write_start, values
+        if self.timing is None:
+            return self.communication_client.send_receive(
+                read_start, read_count, write_start, values
+            )
+
+        return self._timed_call(
+            self.communication_client.send_receive,
+            (read_start, read_count, write_start, values),
+            op="readwrite",
+            write_start=write_start,
+            write_values=values,
+            read_start=read_start,
+            read_count=read_count,
+            reg_key=self._reg_names.get(read_start),
         )
+
+    def _timed_call(self, client_call, args: tuple, op: str, **info):
+        """Runs one Modbus client call and records its timing.
+
+        Args:
+            client_call: Bound client method (send, receive or send_receive).
+            args: Positional arguments for it.
+            op: 'write', 'read' or 'readwrite'.
+            **info: Register details passed to
+                ``TimingRecorder.begin_transaction``.
+
+        Returns:
+            Whatever the client call returns.
+        """
+        timing = self.timing
+        timing.begin_transaction(op, **info)
+        try:
+            result = client_call(*args)
+        except Exception as e:
+            timing.end_transaction(
+                ok=False, attempts=self._client_attempts(), error=repr(e)
+            )
+            raise
+
+        if op == "write":
+            ok, read_values = result is True, None
+        else:
+            ok, read_values = result is not None, result
+        timing.end_transaction(
+            ok=ok, read_values=read_values, attempts=self._client_attempts()
+        )
+        if (
+            ok
+            and info.get("read_start")
+            == ModbusMap().modbus_reg_map["feedback_register"]
+            and isinstance(result, int)
+        ):
+            timing.annotate(status=result)
+        return result
+
+    def _client_attempts(self):
+        """Returns how many tries the client's last call took, if it reports it."""
+        attempts = getattr(self.communication_client, "last_attempts", None)
+        return attempts if isinstance(attempts, int) else None
 
     def close_connection(self):
         """Closes the underlying transport connection."""
