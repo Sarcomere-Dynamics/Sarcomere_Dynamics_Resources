@@ -23,7 +23,7 @@ class TestNewCommunicationMocked(unittest.TestCase):
             A CommunicationHandler instance wired to the mock transport.
         """
         with patch(
-            "ArtusAPI.communication.communication_handler.ModbusRTU",
+            "artusapi.communication.communication_handler.ModbusRTU",
             return_value=mock_inst,
         ):
             nc = CommunicationHandler(
@@ -87,7 +87,7 @@ class TestNewCommunicationMocked(unittest.TestCase):
     def test_unknown_method_raises(self):
         """Verifies constructing CommunicationHandler with an unsupported communication method raises ValueError."""
         with self.assertRaises(ValueError):
-            CommunicationHandler(communication_method="NOT_A_METHOD")
+            CommunicationHandler(communication_method="NOT_A_METHOD", port="MOCK")
 
     def test_wait_for_ready_decodes_trajectory_state(self):
         """Verifies wait_for_ready splits the status word into actuator state and trajectory return, logging the latter."""

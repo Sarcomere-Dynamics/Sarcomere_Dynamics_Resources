@@ -48,13 +48,15 @@ def patched_artus_api_v2_constructor(
     if communication_mock is None:
         communication_mock = make_communication_mock()
 
-    import ArtusAPI.artus_api_new as api_mod
+    import artusapi.artusapi as api_mod
 
     with mock.patch.object(api_mod, "CommunicationHandler", autospec=True) as nc_cls:
         nc_cls.return_value = communication_mock
-        with mock.patch.object(api_mod.time, "sleep"):
-            with mock.patch.object(api_mod.signal, "signal"):
-                yield api_mod.ArtusAPI, communication_mock
+        with (
+            mock.patch.object(api_mod.time, "sleep"),
+            mock.patch.object(api_mod.signal, "signal"),
+        ):
+            yield api_mod.ArtusAPI, communication_mock
 
 
 def build_api(

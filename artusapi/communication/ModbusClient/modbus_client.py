@@ -128,6 +128,7 @@ class ModbusClient:
             return
 
         for attempt in range(max_retries):
+            self.last_attempts = attempt + 1
             try:
                 match command:
                     case CommandType.SETUP_COMMANDS.value:
@@ -219,6 +220,7 @@ class ModbusClient:
             return
 
         for attempt in range(max_retries):
+            self.last_attempts = attempt + 1
             try:
                 result = self.client.read_holding_registers(
                     data[0], count=data[1], device_id=self.slave_address
@@ -288,6 +290,7 @@ class ModbusClient:
             return
 
         for attempt in range(max_retries):
+            self.last_attempts = attempt + 1
             try:
                 result = self.client.readwrite_registers(
                     read_address=read_start,

@@ -12,6 +12,7 @@ import logging
 import os
 
 from pymodbus.client import ModbusSerialClient
+from pymodbus.exceptions import ConnectionException
 
 from ..ModbusClient import ModbusClient
 
@@ -52,9 +53,44 @@ def find_port_holders(port):
                         break
             except (PermissionError, FileNotFoundError, OSError):
                 continue
-    except Exception:
+    except OSError:
+        # No /proc (not Linux) or it cannot be read: report no holders.
         pass
     return holders
+
+
+class LowLatencySerialClient(ModbusSerialClient):
+    """pymodbus serial client that returns as soon as reply bytes arrive.
+
+    The stock client finds the end of a reply by polling the port every
+    millisecond until the byte count stops changing. That costs two sleeps,
+    about 2.2 ms, on every transaction however fast the hand answers, and
+    caps a request/reply loop near 400 Hz.
+
+    This client blocks in the serial driver until the first byte arrives
+    and then takes whatever has been received with it. A reply that comes
+    in several pieces is handled by pymodbus itself: it calls ``recv``
+    again until the framer has a complete, CRC-checked frame.
+    """
+
+    def recv(self, size: int | None) -> bytes:
+        """Reads the reply bytes received so far, waiting for the first one.
+
+        Args:
+            size: Number of bytes wanted, or None for "whatever arrives".
+
+        Returns:
+            The bytes read; empty if nothing arrived within the timeout.
+        """
+        if not self.socket:
+            raise ConnectionException(str(self))
+        if size is not None:
+            return self.socket.read(size)
+        first = self.socket.read(1)  # blocks until a byte or the port timeout
+        if not first:
+            return first
+        waiting = self.socket.in_waiting
+        return first + self.socket.read(waiting) if waiting else first
 
 
 class ModbusRTU(ModbusClient):
@@ -109,7 +145,7 @@ class ModbusRTU(ModbusClient):
         try:
             # retries=0: retry behaviour is handled in send/receive below,
             # matching the previous minimalmodbus implementation
-            self.client = ModbusSerialClient(
+            self.client = LowLatencySerialClient(
                 port=self.port,
                 baudrate=self.baudrate,
                 bytesize=8,

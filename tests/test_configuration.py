@@ -172,7 +172,7 @@ class TestAutoPortSelect(unittest.TestCase):
         robot_cfg = self.config.get_connected_robot()
         with (
             patch(
-                "ArtusAPI.configuration.serial.tools.list_ports.comports",
+                "artusapi.configuration.serial.tools.list_ports.comports",
                 return_value=[],
             ),
             self.assertRaises(RuntimeError),
@@ -207,12 +207,14 @@ class TestAutoPortSelect(unittest.TestCase):
                 return FakeResult(True)
 
         robot_cfg = self.config.get_connected_robot()
-        with patch("ArtusAPI.configuration.ModbusSerialClient", FakeClient):
-            with patch(
-                "ArtusAPI.configuration.serial.tools.list_ports.comports",
+        with (
+            patch("artusapi.configuration.ModbusSerialClient", FakeClient),
+            patch(
+                "artusapi.configuration.serial.tools.list_ports.comports",
                 return_value=[port_a, port_b],
-            ):
-                result = self.config._validate_port_or_select(robot_cfg, self.logger)
+            ),
+        ):
+            result = self.config._validate_port_or_select(robot_cfg, self.logger)
 
         self.assertEqual(result.communication_channel_identifier, "/dev/ttyUSB1")
         self.assertEqual(result.robot_type, "artus_talos")
@@ -228,9 +230,11 @@ class TestAutoPortSelect(unittest.TestCase):
             def connect(self):
                 return False
 
-        with patch("ArtusAPI.configuration.ModbusSerialClient", ClosedClient):
-            with patch("ArtusAPI.configuration.find_port_holders", return_value=[]):
-                found = scan_port_for_robots("/dev/ttyUSB9", 115200, self.logger)
+        with (
+            patch("artusapi.configuration.ModbusSerialClient", ClosedClient),
+            patch("artusapi.configuration.find_port_holders", return_value=[]),
+        ):
+            found = scan_port_for_robots("/dev/ttyUSB9", 115200, self.logger)
 
         self.assertIsNone(found)
 
@@ -259,12 +263,14 @@ class TestAutoPortSelect(unittest.TestCase):
 
         port = MagicMock(device="/dev/ttyUSB0")
         robot_cfg = self.config.get_connected_robot()
-        with patch("ArtusAPI.configuration.ModbusSerialClient", FakeClient):
-            with patch(
-                "ArtusAPI.configuration.serial.tools.list_ports.comports",
+        with (
+            patch("artusapi.configuration.ModbusSerialClient", FakeClient),
+            patch(
+                "artusapi.configuration.serial.tools.list_ports.comports",
                 return_value=[port],
-            ):
-                result = self.config._validate_port_or_select(robot_cfg, self.logger)
+            ),
+        ):
+            result = self.config._validate_port_or_select(robot_cfg, self.logger)
 
         self.assertEqual(result.communication_channel_identifier, "/dev/ttyUSB0")
         self.assertEqual(result.robot_type, "artus_lite")

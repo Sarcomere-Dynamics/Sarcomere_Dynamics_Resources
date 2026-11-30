@@ -31,18 +31,16 @@ from .communication.ModbusRTU.modbus_rtu import find_port_holders
 
 CONFIG_ENV_VAR = "ARTUS_CONFIG"
 PACKAGED_CONFIG_NAME = "robot_config_default.yaml"
+# Name of a user's own copy: what copy_default_config() writes into a
+# directory and what is looked for in the current working directory.
+USER_CONFIG_NAME = "robot_config.yaml"
 DEFAULT_LOG_FORMAT = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 LOGGER_NAME = "ArtusAPI"
-
-_PACKAGE_DIR = Path(__file__).resolve().parent
-_REPO_EXAMPLE_CONFIG = (
-    _PACKAGE_DIR.parent / "examples" / "config" / "robot_config_example.yaml"
-)
 
 
 def packaged_config_source():
     """Returns the packaged default robot_config_default.yaml resource."""
-    return files("ArtusAPI").joinpath(PACKAGED_CONFIG_NAME)
+    return files("artusapi").joinpath(PACKAGED_CONFIG_NAME)
 
 
 def resolve_config_file(config_file=None):
@@ -51,9 +49,8 @@ def resolve_config_file(config_file=None):
     An explicit *config_file* (the user's described path) is always used
     as-is. When omitted, search order is:
     1. ``ARTUS_CONFIG`` environment variable
-    2. ``examples/config/robot_config_example.yaml`` in an editable/repo checkout
-    3. ``robot_config.yaml`` in the current working directory
-    4. The packaged default shipped with ArtusAPI (returned as None)
+    2. ``robot_config.yaml`` in the current working directory
+    3. The packaged default shipped with ArtusAPI (returned as None)
 
     Args:
         config_file: Filesystem path to the user's ``robot_config.yaml``.
@@ -69,10 +66,7 @@ def resolve_config_file(config_file=None):
     if env_path:
         return env_path
 
-    if _REPO_EXAMPLE_CONFIG.is_file():
-        return str(_REPO_EXAMPLE_CONFIG)
-
-    cwd_cfg = Path.cwd() / PACKAGED_CONFIG_NAME
+    cwd_cfg = Path.cwd() / USER_CONFIG_NAME
     if cwd_cfg.is_file():
         return str(cwd_cfg)
 
@@ -90,7 +84,7 @@ def copy_default_config(dest):
     """
     dest = Path(dest)
     if dest.exists() and dest.is_dir():
-        dest = dest / PACKAGED_CONFIG_NAME
+        dest = dest / USER_CONFIG_NAME
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(
         packaged_config_source().read_text(encoding="utf-8"),
@@ -297,14 +291,14 @@ class ArtusConfig:
         )
         level = getattr(logging, str(level_name).upper(), logging.INFO)
 
-        configured = logging.getLogger(LOGGER_NAME)
-        configured.setLevel(level)
-        if not configured.handlers:
-            handler = logging.StreamHandler()
-            handler.setLevel(level)
-            handler.setFormatter(logging.Formatter(fmt))
-            configured.addHandler(handler)
-        return configured
+        # logging.threaded moves console output to a background thread
+        # (artusapi.debug.log_setup) so log calls in a control loop do not
+        # wait for it. Off by default: it lets log lines appear after the
+        # program's own prints and prompts.
+        from .debug.log_setup import setup_logger
+
+        threaded = bool(getattr(logging_cfg, "threaded", False))
+        return setup_logger(LOGGER_NAME, level, fmt, threaded=threaded)
 
     def get_connected_robot(self):
         """Returns the configuration of the single connected hand.
@@ -491,7 +485,7 @@ class ArtusConfig:
         """
         if robot_cfg is None:
             return None
-        from .artus_api_new import ArtusAPI
+        from .artusapi import ArtusAPI
 
         return ArtusAPI(
             config=self,
