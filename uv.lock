@@ -4,15 +4,19 @@ requires-python = ">=3.12"
 
 [[package]]
 name = "artusapi"
-version = "3.0.0"
+version = "3.0.1"
 source = { editable = "." }
 dependencies = [
     { name = "esptool" },
     { name = "pymodbus" },
     { name = "pyserial" },
     { name = "pyyaml" },
-    { name = "ruff" },
     { name = "tqdm" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "ruff" },
 ]
 
 [package.metadata]
@@ -21,9 +25,11 @@ requires-dist = [
     { name = "pymodbus", specifier = ">=3.5.0" },
     { name = "pyserial", specifier = ">=3.5" },
     { name = "pyyaml", specifier = ">=6.0.3" },
-    { name = "ruff", specifier = ">=0.16.7" },
     { name = "tqdm", specifier = ">=4.70.1" },
 ]
+
+[package.metadata.requires-dev]
+dev = [{ name = "ruff", specifier = ">=0.16.7" }]
 
 [[package]]
 name = "bitarray"

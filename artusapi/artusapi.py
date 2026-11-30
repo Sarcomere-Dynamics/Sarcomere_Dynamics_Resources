@@ -11,18 +11,22 @@
 
 """Top-level user-facing API for controlling ARTUS family robotic hands over Modbus."""
 
+import os
 import signal
 import time
 
 from .commands import CommandHandler
 from .common import protocol_codes as pc
 from .common.modbus_map import ModbusMap, TrajectoryReturn
+from .common.rate_limiter import RateLimiter
 from .common.slave_id_map import expected_slave_id
 from .communication.communication_handler import (
     ActuatorState,
     CommandType,
     CommunicationHandler,
 )
+from .debug import TimingRecorder, new_session_dir
+from .debug.log_setup import start_session_log, stop_session_log
 from .firmware_update import ActuatorUpdater
 from .robot import Robot
 
@@ -37,6 +41,11 @@ class ArtusAPI:
     (physical bus I/O).
     """
 
+    # Timing recorder (artusapi.debug.TimingRecorder); None = recording off.
+    timing = None
+    # artus.log inside the timing session directory, while one is open.
+    _session_log_path = None
+
     def __init__(
         self,
         config_file=None,
@@ -49,6 +58,7 @@ class ArtusAPI:
         hand_type=None,
         communication_frequency=None,
         baudrate=None,
+        timing_log=None,
     ):
         """Initializes from the robot configuration, then builds handlers and connects.
 
@@ -76,6 +86,12 @@ class ArtusAPI:
             hand_type: Hand side override, e.g. 'left' or 'right'.
             communication_frequency: Maximum command send frequency in Hz.
             baudrate: Serial baudrate override (typically 115200).
+            timing_log: Timing debug log override. True records to a new
+                session directory under the configured output directory, a
+                path records under that directory, False turns recording
+                off. When omitted, the ``debug.timing`` section of the
+                configuration decides (off by default). See
+                :class:`artusapi.debug.TimingRecorder`.
         """
         from .configuration import ArtusConfig
 
@@ -129,7 +145,10 @@ class ArtusAPI:
         self.state = ActuatorState.ACTUATOR_INITIALIZING.value
 
         self._communication_period = 1 / settings["communication_frequency"]
-        self.last_time = time.perf_counter()
+        self._rate_limiter = RateLimiter(self._communication_period)
+
+        self.timing = self._create_timing_recorder(timing_log)
+        self._communication_handler.timing = self.timing
 
         self.awake = False
 
@@ -138,6 +157,52 @@ class ArtusAPI:
         signal.signal(signal.SIGINT, self._sigint_handler)
 
         self.connect()
+
+    def _create_timing_recorder(self, timing_log):
+        """Builds the timing recorder, or returns None when recording is off.
+
+        Args:
+            timing_log: The constructor's ``timing_log`` argument.
+
+        Returns:
+            A started :class:`~artusapi.debug.TimingRecorder`, or None.
+        """
+        debug_cfg = getattr(self.config.config, "debug", None)
+        timing_cfg = getattr(debug_cfg, "timing", None)
+        enabled = bool(getattr(timing_cfg, "enabled", False))
+        output_dir = getattr(timing_cfg, "output_dir", None)
+        record_payloads = bool(getattr(timing_cfg, "record_payloads", True))
+
+        if timing_log is not None:
+            enabled = bool(timing_log)
+            if isinstance(timing_log, (str, os.PathLike)):
+                output_dir = timing_log
+        if not enabled:
+            return None
+
+        session_dir = new_session_dir(output_dir)
+        robot = self._robot_handler.robot
+        recorder = TimingRecorder(
+            output_dir=session_dir,
+            record_payloads=record_payloads,
+            meta={
+                "robot_type": self.robot_type,
+                "hand_type": self.hand_type,
+                "joint_names": list(robot.hand_joints.keys()),
+                "motor_names": list(getattr(robot, "motor_names", None) or []),
+                "communication_method": self._communication_handler.communication_method,
+                "communication_frequency_hz": 1 / self._communication_period,
+                "units": {
+                    "position": "deg",
+                    "velocity": "deg/s",
+                    "force": "Nm (Dex joint torque) or N (fingertip force)",
+                },
+            },
+            logger=self.logger,
+        )
+        self._session_log_path = start_session_log(self.logger, session_dir)
+        self.logger.info(f"Timing log: {session_dir}")
+        return recorder
 
     def _resolve_settings(
         self,
@@ -348,6 +413,7 @@ class ArtusAPI:
         Returns:
             List of decoded values, in bus order.
         """
+        self._timing_begin_cycle()
         feedback_data = self._communication_handler.receive_data(
             amount_dat=self._feedback_register_count(feedback_reg_key),
             start=ModbusMap().modbus_reg_map[feedback_reg_key],
@@ -355,6 +421,10 @@ class ArtusAPI:
         decoded_feedback_data = self._command_handler.get_decoded_feedback_data(
             feedback_data, modbus_key=feedback_reg_key
         )
+        if self.timing is not None:
+            self.timing.annotate(
+                reg_key=feedback_reg_key, feedback=decoded_feedback_data
+            )
         self._record_feedback(feedback_reg_key, decoded_feedback_data)
         return decoded_feedback_data
 
@@ -383,14 +453,18 @@ class ArtusAPI:
             )
             return
         if feedback_reg_key in ModbusMap().MOTOR_FEEDBACK_KEYS:
-            shaped = self.helper_fill_dict_from_motor_data(feedback_reg_key, decoded_feedback_data)
+            shaped = self.helper_fill_dict_from_motor_data(
+                feedback_reg_key, decoded_feedback_data
+            )
             self.logger.info(f"{feedback_reg_key}: {shaped}")
             return
         if feedback_reg_key == "feedback_actuator_error_reg":
             # uint32 bitfields read more clearly in hex
             errors = self.helper_fill_dict_from_feedback_data(decoded_feedback_data)
             # Only log errors with non-zero value
-            non_zero_errors = {name: f"0x{code:08X}" for name, code in errors.items() if code != 0}
+            non_zero_errors = {
+                name: f"0x{code:08X}" for name, code in errors.items() if code != 0
+            }
             if non_zero_errors:
                 self.logger.info(f"{feedback_reg_key}:{non_zero_errors}")
             else:
@@ -420,39 +494,52 @@ class ArtusAPI:
         if feedback_reg_key == ModbusMap().FAULT_FEEDBACK_KEY:
             return self.helper_decode_fault_record(decoded_feedback_data)
         if feedback_reg_key in ModbusMap().MOTOR_FEEDBACK_KEYS:
-            return self.helper_fill_dict_from_motor_data(feedback_reg_key, decoded_feedback_data)
+            return self.helper_fill_dict_from_motor_data(
+                feedback_reg_key, decoded_feedback_data
+            )
         return self.helper_fill_dict_from_feedback_data(decoded_feedback_data)
 
-    def _check_communication_frequency(self, last_time: float):
-        """Checks whether enough time has passed since the last command.
+    def _check_communication_frequency(self, last_time: float | None = None):
+        """Takes the next send slot if the communication period has elapsed.
 
-        Necessary so that the messages stay in sync with the configured
-        communication frequency.
+        The slots sit on a fixed-period schedule (see
+        :class:`~artusapi.common.rate_limiter.RateLimiter`), so a True result
+        also moves the schedule on by one period.
 
         Args:
-            last_time: Timestamp (from ``time.perf_counter()``) of the last
-                command sent.
+            last_time: Unused; kept for callers of the previous signature.
 
         Returns:
-            True if the time since ``last_time`` is greater than or equal to
-            the communication period, False if a command was sent too
+            True if a command may be sent now, False if one was sent too
             recently.
         """
-        current_time = time.perf_counter()
-        if current_time - self.last_time < self._communication_period:
-            self.logger.debug("Command not sent. Communication frequency is too high.")
-            return False
-        return True
+        return self._rate_limiter.try_acquire()
 
     def wait_for_com_freq(self):
-        """Blocks until the communication period has elapsed since the last command.
+        """Blocks until the next send slot of the configured frequency.
 
         Returns:
             True once it is safe to send the next command.
         """
-        while not self._check_communication_frequency(self.last_time):
-            time.sleep(0.001)
+        timing = self.timing
+        if timing is None:
+            self._rate_limiter.wait()
+            return True
+        t_wait = time.perf_counter_ns()
+        timing.note_wait(t_wait, self._rate_limiter.wait())
         return True
+
+    def _timing_begin_cycle(self):
+        """Starts a new timing cycle for the API call being entered."""
+        if self.timing is not None:
+            self.timing.begin_cycle()
+
+    def _target_values(self, attr: str) -> list:
+        """Returns one target attribute of every joint, in joint order."""
+        return [
+            getattr(joint, attr, None)
+            for joint in self._robot_handler.robot.hand_joints.values()
+        ]
 
     def get_robot_calibrate(self, hand_type: str | None = None) -> bool:
         """Reads the calibrate flag from the loaded configuration.
@@ -489,6 +576,11 @@ class ArtusAPI:
         """Closes the communication channel and restores the original SIGINT handler."""
         self._communication_handler.close_connection()
         signal.signal(signal.SIGINT, self.original_sigint_handler)
+        if self.timing is not None:
+            self.logger.info(self.timing.format_summary())
+            self.timing.close()
+            stop_session_log(self.logger, self._session_log_path)
+            self._session_log_path = None
 
     def wake_up(self, control_type: int = 3, wait: bool = True):
         """Wakes up the hand and sets its control type.
@@ -511,7 +603,7 @@ class ArtusAPI:
 
         self.control_type = control_type
         self._communication_handler.send_data(wake_command)
-        self.last_time = time.perf_counter()
+        self._rate_limiter.reset()
 
         if not wait:
             # Readiness is not confirmed; the caller checks the status itself.
@@ -532,7 +624,7 @@ class ArtusAPI:
         """Sends the sleep command, putting the hand into a low-power/idle state."""
         sleep_command = self._command_handler.get_sleep_command()
         self._communication_handler.send_data(sleep_command)
-        self.last_time = time.perf_counter()
+        self._rate_limiter.reset()
 
     def estop(self):
         """Sends the emergency stop command.
@@ -545,7 +637,7 @@ class ArtusAPI:
         """
         estop_command = self._command_handler.get_estop_command()
         self._communication_handler.send_data(estop_command)
-        self.last_time = time.perf_counter()
+        self._rate_limiter.reset()
         self.awake = False
 
     def set_control_type(self, control_type: int):
@@ -579,7 +671,7 @@ class ArtusAPI:
         """
         clear_errors_command = self._command_handler.get_clear_errors_command()
         self._communication_handler.send_data(clear_errors_command)
-        self.last_time = time.perf_counter()
+        self._rate_limiter.reset()
 
     def get_robot_status(self):
         """Reads and decodes the hand's current actuator and trajectory state.
@@ -626,7 +718,7 @@ class ArtusAPI:
             self.state = ActuatorState.ACTUATOR_CALIBRATING_LL.value
             return
         time.sleep(3)
-        self.last_time = time.perf_counter()
+        self._rate_limiter.reset()
         self.state = ActuatorState.ACTUATOR_CALIBRATING_STROKE.value
 
         # wait for hand state ready
@@ -656,8 +748,9 @@ class ArtusAPI:
         if not self._check_awake():
             return
 
+        self._timing_begin_cycle()
         available_control = self._robot_handler.set_joint_targets(joints, name=True)
-        self.logger.info(f"Available control: {available_control}")
+        self.logger.debug("Available control: %s", available_control)
 
         if available_control == 0:
             self.logger.warning("No valid data in joint dictionary to send")
@@ -676,7 +769,10 @@ class ArtusAPI:
             self._communication_handler.send_data(
                 set_joint_targets_cmd, CommandType.TARGET_COMMAND.value
             )
-            self.last_time = time.perf_counter()
+            if self.timing is not None:
+                self.timing.annotate(
+                    target_field="position", targets=self._target_values("target_angle")
+                )
         if (available_control & 0b10) != 0 and self.control_type >= self.control_types[
             "velocity"
         ]:
@@ -687,7 +783,11 @@ class ArtusAPI:
             self._communication_handler.send_data(
                 set_joint_targets_cmd, CommandType.TARGET_COMMAND.value
             )
-            self.last_time = time.perf_counter()
+            if self.timing is not None:
+                self.timing.annotate(
+                    target_field="velocity",
+                    targets=self._target_values("target_velocity"),
+                )
         if (available_control & 0b1) != 0 and self.control_type >= self.control_types[
             "torque"
         ]:
@@ -698,7 +798,10 @@ class ArtusAPI:
             self._communication_handler.send_data(
                 set_joint_targets_cmd, CommandType.TARGET_COMMAND.value
             )
-            self.last_time = time.perf_counter()
+            if self.timing is not None:
+                self.timing.annotate(
+                    target_field="force", targets=self._target_values("target_force")
+                )
         return True
 
     def set_home_position(self):
@@ -710,12 +813,16 @@ class ArtusAPI:
         robot_set_home_position_cmd = self._command_handler.get_target_position_command(
             self._robot_handler.robot.hand_joints
         )
-        if not self._check_communication_frequency(self.last_time):
+        if not self._check_communication_frequency():
             return False
+        self._timing_begin_cycle()
         self._communication_handler.send_data(
             robot_set_home_position_cmd, CommandType.TARGET_COMMAND.value
         )
-        self.last_time = time.perf_counter()
+        if self.timing is not None:
+            self.timing.annotate(
+                target_field="position", targets=self._target_values("target_angle")
+            )
 
     def get_feedback_data(self, start_reg: int | None = None):
         """Reads feedback data for a given feedback register range.
@@ -967,7 +1074,9 @@ class ArtusAPI:
             "last_command_description": result_description,
         }
 
-    def helper_fill_dict_from_motor_data(self, feedback_reg_key: str, data: list) -> dict:
+    def helper_fill_dict_from_motor_data(
+        self, feedback_reg_key: str, data: list
+    ) -> dict:
         """Maps decoded per-motor feedback to a dict keyed by motor name.
 
         Args:
@@ -1114,6 +1223,7 @@ class ArtusAPI:
         if not self._check_awake():
             return
 
+        self._timing_begin_cycle()
         available_control = self._robot_handler.set_joint_targets(joints, name=True)
         if available_control == 0:
             self.logger.warning("No valid data in joint dictionary to send")
@@ -1129,11 +1239,20 @@ class ArtusAPI:
         feedback_data = self._communication_handler.send_receive_data(
             read_start, read_count, write_start, write_values
         )
-        self.last_time = time.perf_counter()
 
         decoded = self._command_handler.get_decoded_feedback_data(
             feedback_data, modbus_key=feedback_reg_key
         )
+        if self.timing is not None:
+            target_field, target_attr = (
+                self._command_handler.target_field_by_feedback_key[feedback_reg_key]
+            )
+            self.timing.annotate(
+                reg_key=feedback_reg_key,
+                target_field=target_field,
+                targets=self._target_values(target_attr),
+                feedback=decoded,
+            )
         self._record_feedback(feedback_reg_key, decoded)
         return self._shape_feedback(feedback_reg_key, decoded)
 
@@ -1202,7 +1321,6 @@ class ArtusAPI:
         reset_command = self._command_handler.get_reset_command(joints)
         self.wait_for_com_freq()
         self._communication_handler.send_data(reset_command)
-        self.last_time = time.perf_counter()
 
         # wait for hand state ready
         if not self._communication_handler.wait_for_ready(vis=False):
@@ -1227,7 +1345,6 @@ class ArtusAPI:
         soft_reset_command = self._command_handler.get_soft_reset_command(joints)
         self.wait_for_com_freq()
         self._communication_handler.send_data(soft_reset_command)
-        self.last_time = time.perf_counter()
 
         # wait for hand state ready
         if not self._communication_handler.wait_for_ready(vis=False):
@@ -1276,7 +1393,7 @@ class ArtusAPI:
         firmware_cmd = self._command_handler.get_firmware_command(drivers_to_flash)
         # sent firmware upload command to command register
         self._communication_handler.send_data(firmware_cmd)
-        self.last_time = time.perf_counter()
+        self._rate_limiter.reset()
 
         time.sleep(0.5)
 

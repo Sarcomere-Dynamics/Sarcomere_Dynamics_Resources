@@ -428,6 +428,6 @@ class ArtusBase:
         except TypeError:
             # TODO logging
             return None
-        except Exception as e:
+        except (IndexError, KeyError, AttributeError) as e:
             self.logger.error(f"Error getting joint angles: {e}")
             return None

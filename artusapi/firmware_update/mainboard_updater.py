@@ -1,4 +1,14 @@
 #!/usr/bin/env python3
+# Sarcomere Dynamics Software License Notice
+# ------------------------------------------
+# This software is developed by Sarcomere Dynamics Inc.
+# for use with the ARTUS family of robotic products.
+#
+# Copyright (c) 2023-2026, Sarcomere Dynamics Inc. All rights reserved.
+#
+# Licensed under the Sarcomere Dynamics Software License.
+# See the LICENSE file in the repository for full details.
+
 """Flash an ARTUS masterboard ESP32-S3 with a merged firmware binary.
 
 Uses the esptool Python library directly (``pip install esptool``), so no

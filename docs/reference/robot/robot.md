@@ -7,7 +7,7 @@ Every child class of `ArtusBase` must specify paramters such as joint definition
 
 ## Child Classes
 
-[`robot.py`](/artusapi/robot/robot.py) and `examples/config/robot_config.yaml`.
+[`robot.py`](/artusapi/robot/robot.py) and [`robot_config_default.yaml`](/artusapi/robot_config_default.yaml).
 Anything else raises `ValueError("Unknown robot type")` or `ValueError("Unknown hand")`.
 
 | `robot_type`      | Valid `hand_type` | Class                                                                    |

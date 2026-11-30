@@ -26,7 +26,9 @@ def make_api(robot, register_words: dict[int, list[int]]):
     api.robot_type = "artus_dex"
     api._robot_handler = MagicMock()
     api._robot_handler.robot = robot
-    api._command_handler = CommandHandler(num_joints=robot.number_of_joints, logger=api.logger)
+    api._command_handler = CommandHandler(
+        num_joints=robot.number_of_joints, logger=api.logger
+    )
     comm = MagicMock()
 
     def receive_data(amount_dat, start):
@@ -69,17 +71,29 @@ class TestStatusRegisterMap(unittest.TestCase):
     def test_counts_use_motor_count_not_joint_count(self):
         mm = ModbusMap()
         self.assertEqual(mm.feedback_register_count("feedback_fault_reg", 18), 5)
-        self.assertEqual(mm.feedback_register_count("feedback_motor_error_reg", 18, 0, 23), 46)
-        self.assertEqual(mm.feedback_register_count("feedback_motor_status_reg", 18, 0, 23), 23)
-        self.assertEqual(mm.feedback_register_count("feedback_motor_flags_reg", 18, 0, 23), 23)
+        self.assertEqual(
+            mm.feedback_register_count("feedback_motor_error_reg", 18, 0, 23), 46
+        )
+        self.assertEqual(
+            mm.feedback_register_count("feedback_motor_status_reg", 18, 0, 23), 23
+        )
+        self.assertEqual(
+            mm.feedback_register_count("feedback_motor_flags_reg", 18, 0, 23), 23
+        )
 
     def test_decoding_keeps_codes_unsigned(self):
         ch = CommandHandler(num_joints=18, logger=logging.getLogger("t"))
         # 0x8F01 would come back negative through the signed int16 path
-        self.assertEqual(ch.get_decoded_feedback_data([0x8F01], "feedback_motor_flags_reg"), [0x8F01])
-        self.assertEqual(ch.get_decoded_feedback_data([0x1208], "feedback_motor_status_reg"), [0x1208])
         self.assertEqual(
-            ch.get_decoded_feedback_data([0x5678, 0x1234], "feedback_motor_error_reg"), [0x12345678]
+            ch.get_decoded_feedback_data([0x8F01], "feedback_motor_flags_reg"), [0x8F01]
+        )
+        self.assertEqual(
+            ch.get_decoded_feedback_data([0x1208], "feedback_motor_status_reg"),
+            [0x1208],
+        )
+        self.assertEqual(
+            ch.get_decoded_feedback_data([0x5678, 0x1234], "feedback_motor_error_reg"),
+            [0x12345678],
         )
 
 
@@ -101,7 +115,7 @@ class TestStatusGetters(unittest.TestCase):
         self.assertEqual(f["motor_name"], "thumb_d3_1")
         self.assertEqual(f["procedure_result"], "ENDPOINT_SEARCH_NO_ENDPOINT_FOUND")
         self.assertEqual(f["error_report"], 0x40000020)
-        self.assertEqual(f["errors"], ["DRV_FAULT"])          # DRV_FAULT: upper bits are status
+        self.assertEqual(f["errors"], ["DRV_FAULT"])  # DRV_FAULT: upper bits are status
         self.assertEqual(f["drv_fault_status"], 0x4000)
         self.assertEqual(f["last_command"], "CALIBRATE")
         self.assertEqual(f["last_command_result"], "ACCEPTED")
@@ -122,11 +136,11 @@ class TestStatusGetters(unittest.TestCase):
 
     def test_motor_registers_keyed_by_motor_name(self):
         err = [0] * 46
-        err[2 * 22], err[2 * 22 + 1] = 0x5678, 0x1234          # pinky_ext
+        err[2 * 22], err[2 * 22 + 1] = 0x5678, 0x1234  # pinky_ext
         status = [0] * 23
-        status[22] = (18 << 8) | 8                              # MODE_ERROR, DRV_ERROR
+        status[22] = (18 << 8) | 8  # MODE_ERROR, DRV_ERROR
         flags = [0] * 23
-        flags[0] = 0x0002                                       # thumb_d3_1 STROKE_FAILED
+        flags[0] = 0x0002  # thumb_d3_1 STROKE_FAILED
         api, comm = make_api(self.dex, {710: err, 760: status, 790: flags})
 
         e = api.get_motor_error_report()
@@ -135,7 +149,10 @@ class TestStatusGetters(unittest.TestCase):
         self.assertEqual(e["thumb_d3_1"], 0)
 
         s = api.get_motor_status()
-        self.assertEqual(s["pinky_ext"], {"axis_state": "MODE_ERROR", "procedure_result": "DRV_ERROR"})
+        self.assertEqual(
+            s["pinky_ext"],
+            {"axis_state": "MODE_ERROR", "procedure_result": "DRV_ERROR"},
+        )
 
         fl = api.get_motor_flags()
         self.assertEqual(fl["thumb_d3_1"], ["STROKE_FAILED"])
@@ -152,8 +169,12 @@ class TestStatusGetters(unittest.TestCase):
         self.assertEqual(api.get_feedback_data(790)["thumb_d3_1"], ["NO_RESPONSE"])
 
     def test_robot_without_motor_map_returns_none(self):
-        robot = SimpleNamespace(number_of_joints=6, motor_names=None, force_sensors=None,
-                                joint_names=[f"j{i}" for i in range(6)])
+        robot = SimpleNamespace(
+            number_of_joints=6,
+            motor_names=None,
+            force_sensors=None,
+            joint_names=[f"j{i}" for i in range(6)],
+        )
         api, comm = make_api(robot, {})
         self.assertIsNone(api.get_motor_flags())
         comm.receive_data.assert_not_called()

@@ -6,14 +6,14 @@ import struct
 import unittest
 from unittest.mock import MagicMock, patch
 
-from artusapi.tests.mocks import (
+from artusapi.common.modbus_map import ModbusMap
+from artusapi.common.slave_id_map import expected_slave_id
+from artusapi.communication.communication_handler import ActuatorState, CommandType
+from tests.mocks import (
     build_api,
     make_communication_mock,
     patched_artus_api_v2_constructor,
 )
-from artusapi.common.modbus_map import ModbusMap
-from artusapi.common.slave_id_map import expected_slave_id
-from artusapi.communication.communication_handler import ActuatorState, CommandType
 
 
 class TestArtusAPIV2Mocked(unittest.TestCase):
@@ -27,18 +27,20 @@ class TestArtusAPIV2Mocked(unittest.TestCase):
 
     def test_disconnect_restores_signal(self):
         """Verifies disconnect() re-registers the original signal handler."""
-        import ArtusAPI.artus_api_new as api_mod
+        import artusapi.artusapi as api_mod
 
         comm = MagicMock()
-        with patched_artus_api_v2_constructor(comm):
-            with patch.object(api_mod.signal, "signal") as sig_mock:
-                api = api_mod.ArtusAPI(
-                    robot_type="artus_lite",
-                    hand_type="left",
-                    communication_method="ModbusRTU",
-                    communication_channel_identifier="MOCK",
-                )
-                api.disconnect()
+        with (
+            patched_artus_api_v2_constructor(comm),
+            patch.object(api_mod.signal, "signal") as sig_mock,
+        ):
+            api = api_mod.ArtusAPI(
+                robot_type="artus_lite",
+                hand_type="left",
+                communication_method="ModbusRTU",
+                communication_channel_identifier="MOCK",
+            )
+            api.disconnect()
         self.assertTrue(sig_mock.called)
 
     def test_robot_type_hand_type_stored(self):
@@ -52,7 +54,7 @@ class TestArtusAPIV2Mocked(unittest.TestCase):
         import tempfile
         from pathlib import Path
 
-        import ArtusAPI.artus_api_new as api_mod
+        import artusapi.artusapi as api_mod
 
         yaml_text = """
 robots:
@@ -104,7 +106,7 @@ logging:
         """Verifies ArtusAPI.copy_default_config writes the packaged YAML template."""
         import tempfile
 
-        import ArtusAPI.artus_api_new as api_mod
+        import artusapi.artusapi as api_mod
 
         with tempfile.TemporaryDirectory() as tmp:
             dest = api_mod.ArtusAPI.copy_default_config(tmp)
@@ -149,19 +151,21 @@ logging:
 
     def test_new_communication_gets_slave_address_from_slave_id_map(self):
         """Verifies CommunicationHandler is constructed with the slave address resolved from SlaveIDMap."""
-        import ArtusAPI.artus_api_new as api_mod
+        import artusapi.artusapi as api_mod
 
         comm = make_communication_mock()
         with patch.object(api_mod, "CommunicationHandler", autospec=True) as nc_cls:
             nc_cls.return_value = comm
-            with patch.object(api_mod.time, "sleep"):
-                with patch.object(api_mod.signal, "signal"):
-                    api_mod.ArtusAPI(
-                        robot_type="artus_talos",
-                        hand_type="right",
-                        communication_method="ModbusRTU",
-                        communication_channel_identifier="MOCK",
-                    )
+            with (
+                patch.object(api_mod.time, "sleep"),
+                patch.object(api_mod.signal, "signal"),
+            ):
+                api_mod.ArtusAPI(
+                    robot_type="artus_talos",
+                    hand_type="right",
+                    communication_method="ModbusRTU",
+                    communication_channel_identifier="MOCK",
+                )
         nc_cls.assert_called_once()
         kwargs = nc_cls.call_args.kwargs
         self.assertEqual(
@@ -208,33 +212,18 @@ logging:
         api, comm = build_api()
         api.awake = True
         api.control_type = api.control_types["position"]
-        api.last_time = 0.0
-        with patch("ArtusAPI.artus_api_new.time.perf_counter", return_value=10.0):
+        with patch("artusapi.artusapi.time.perf_counter", return_value=10.0):
             api.set_joint_targets({"thumb_spread": {"target_angle": 5}})
         comm.send_data.assert_called()
         args = comm.send_data.call_args[0]
         self.assertEqual(args[1], CommandType.TARGET_COMMAND.value)
-
-    def test_set_joint_targets_by_list_delegates_to_set_joint_targets(self):
-        """Verifies set_joint_targets_by_list builds an index-keyed target dict and delegates to set_joint_targets."""
-        api, _ = build_api()
-        api.awake = True
-        api.control_type = api.control_types["position"]
-        api.last_time = 0.0
-        with patch.object(api, "set_joint_targets", return_value=True) as m:
-            api.set_joint_targets_by_list([0, 0], control_type=3)
-        m.assert_called_once()
-        call_kw = m.call_args[0][0]
-        self.assertIn("0", call_kw)
-        self.assertIn("target_angle", call_kw["0"])
 
     def test_set_home_position(self):
         """Verifies set_home_position sends a command over the communication layer."""
         comm = MagicMock()
         api, comm = build_api()
         api.awake = True
-        api.last_time = 0.0
-        with patch("ArtusAPI.artus_api_new.time.perf_counter", return_value=10.0):
+        with patch("artusapi.artusapi.time.perf_counter", return_value=10.0):
             api.set_home_position()
         comm.send_data.assert_called()
 
@@ -270,18 +259,12 @@ logging:
         t = api.get_avg_temperature()
         self.assertEqual(t, 25)
 
-    def test_get_streamed_joint_angles_returns_none(self):
-        """Verifies get_streamed_joint_angles returns None when no streaming data has been received."""
-        api, _ = build_api()
-        self.assertIsNone(api.get_streamed_joint_angles())
-
     def test_reset_with_joint_count(self):
         """Verifies reset() sends a command over the communication layer when given a joint count."""
         comm = MagicMock()
         comm.wait_for_ready.return_value = ActuatorState.ACTUATOR_IDLE.value
         api, comm = build_api(communication_mock=comm)
-        api.last_time = 0.0
-        with patch("ArtusAPI.artus_api_new.time.perf_counter", return_value=10.0):
+        with patch("artusapi.artusapi.time.perf_counter", return_value=10.0):
             api.reset(joints=0)
         comm.send_data.assert_called()
 
@@ -336,9 +319,11 @@ logging:
         """Verifies get_hand_feedback_data succeeds for a talos hand with angles and fingertip forces patched."""
         api, _ = build_api(robot_type="artus_talos", hand_type="left")
         api.awake = True
-        with patch.object(api, "get_feedback_data", return_value={}):
-            with patch.object(api, "get_fingertip_forces", return_value={}):
-                self.assertTrue(api.get_hand_feedback_data())
+        with (
+            patch.object(api, "get_feedback_data", return_value={}),
+            patch.object(api, "get_fingertip_forces", return_value={}),
+        ):
+            self.assertTrue(api.get_hand_feedback_data())
 
     def test_set_get_joint_angles_sends_fc17_request(self):
         """Verifies set_get_joint_angles issues one send_receive_data call with matching read/write args."""
@@ -349,8 +334,7 @@ logging:
         ] * 8  # position: 0.5 word/joint * 16 -> 8
         api, comm = build_api(communication_mock=comm)
         api.awake = True
-        api.last_time = 0.0
-        with patch("ArtusAPI.artus_api_new.time.perf_counter", return_value=10.0):
+        with patch("artusapi.artusapi.time.perf_counter", return_value=10.0):
             out = api.set_get_joint_angles({"thumb_spread": {"target_angle": 5}})
         comm.send_receive_data.assert_called_once()
         read_start, read_count, write_start, values = comm.send_receive_data.call_args[
@@ -373,8 +357,7 @@ logging:
         comm.send_receive_data.return_value = [0] * 16  # velocity: 1 word/joint * 16
         api, comm = build_api(communication_mock=comm)
         api.awake = True
-        api.last_time = 0.0
-        with patch("ArtusAPI.artus_api_new.time.perf_counter", return_value=10.0):
+        with patch("artusapi.artusapi.time.perf_counter", return_value=10.0):
             api.set_get_joint_speeds({"thumb_spread": {"target_velocity": 100}})
         _, read_count, _, _ = comm.send_receive_data.call_args[0]
         self.assertEqual(read_count, 16)
@@ -385,8 +368,7 @@ logging:
         comm.send_receive_data.return_value = [0] * 32  # force: 2 words/joint * 16
         api, comm = build_api(communication_mock=comm)
         api.awake = True
-        api.last_time = 0.0
-        with patch("ArtusAPI.artus_api_new.time.perf_counter", return_value=10.0):
+        with patch("artusapi.artusapi.time.perf_counter", return_value=10.0):
             out = api.set_get_joint_forces({"thumb_spread": {"target_force": 1.5}})
         _, read_count, _, _ = comm.send_receive_data.call_args[0]
         self.assertEqual(read_count, 32)
@@ -399,8 +381,7 @@ logging:
         comm.send_receive_data.return_value = [0] * 8
         api, comm = build_api(communication_mock=comm)
         api.awake = True
-        api.last_time = 0.0
-        with patch("ArtusAPI.artus_api_new.time.perf_counter", return_value=10.0):
+        with patch("artusapi.artusapi.time.perf_counter", return_value=10.0):
             api.set_get_joint_angles({"thumb_spread": {"target_angle": 5}})
         _, _, _, values = comm.send_receive_data.call_args[0]
         # thumb_spread is joint index 0, packed high-byte in the first word alongside
@@ -512,34 +493,13 @@ logging:
             called, list(api._robot_handler.robot.available_feedback_types)
         )
 
-    def test_get_joint_angles_alias_delegates(self):
-        """Verifies the deprecated get_joint_angles alias forwards to get_feedback_data."""
+    def test_get_joint_angles_reads_feedback_position(self):
+        """Verifies get_joint_angles reads the feedback position block."""
         api, _ = build_api()
         api.awake = True
-        reg = ModbusMap().modbus_reg_map["feedback_velocity_start_reg"]
         with patch.object(api, "get_feedback_data", return_value={"ok": 1}) as gfd:
-            self.assertEqual(api.get_joint_angles(reg), {"ok": 1})
-        gfd.assert_called_once_with(reg)
-
-    def test_get_joint_angles_alias_defaults_to_position(self):
-        """Verifies the alias keeps the old default of reading feedback position."""
-        api, _ = build_api()
-        api.awake = True
-        with patch.object(api, "get_feedback_data", return_value={}) as gfd:
-            api.get_joint_angles()
-        gfd.assert_called_once_with(
-            ModbusMap().modbus_reg_map["feedback_position_start_reg"]
-        )
-
-    def test_get_joint_angles_alias_warns_once(self):
-        """Verifies the deprecation notice is logged once per instance, not per call."""
-        api, _ = build_api()
-        api.awake = True
-        with patch.object(api, "get_feedback_data", return_value={}):
-            with patch.object(api.logger, "warning") as warn:
-                api.get_joint_angles()
-                api.get_joint_angles()
-        warn.assert_called_once()
+            self.assertEqual(api.get_joint_angles(), {"ok": 1})
+        gfd.assert_called_once_with("feedback_position_start_reg")
 
 
 if __name__ == "__main__":

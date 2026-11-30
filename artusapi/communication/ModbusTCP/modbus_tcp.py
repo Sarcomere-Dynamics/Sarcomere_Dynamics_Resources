@@ -83,7 +83,7 @@ class ModbusTCP(ModbusClient):
                         socket.IPPROTO_TCP, socket.TCP_NODELAY, 1
                     )
                     self.logger.debug("Disabled Nagle's algorithm (TCP_NODELAY=1)")
-                except Exception as e:
+                except OSError as e:
                     self.logger.warning(f"Could not set TCP_NODELAY socket option: {e}")
             self.logger.info(f"Opened TCP connection to {self.host}:{self.port}")
         except Exception as e:

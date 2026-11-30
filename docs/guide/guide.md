@@ -18,7 +18,7 @@ An application using **artusapi** begins by listing parameters that define how t
 - Robot Type: The selected ARTUS product (e.g. ARTUS Lite, ARTUS Talos, ARTUS Scorpion)
 - Hand Type: Left or Right
 
-These parameters are set when instantiating an **ArtusAPI** object, or passing a `robot_config.yaml` into an **ArtusConfig** object — see [examples/config/README.md](/examples/config/README.md) for more information.
+These parameters are set when instantiating an **ArtusAPI** object, or passing a `robot_config.yaml` into an **ArtusConfig** object — see [Using the ArtusAPI Object](/docs/guide/usage.md) for more information. `ArtusAPI.copy_default_config(<directory>)` writes a `robot_config.yaml` template to edit, based on the packaged [`robot_config_default.yaml`](/artusapi/robot_config_default.yaml).
 
 ## API Structure
 
