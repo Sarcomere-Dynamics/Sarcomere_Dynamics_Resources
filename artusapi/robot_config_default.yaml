@@ -1,0 +1,44 @@
+# Default ARTUS robot configuration shipped with the ArtusAPI package.
+# Copy this file (ArtusConfig.copy_default_config) and edit the copy.
+robots:
+  left_hand_robot:
+    robot_connected: true
+    robot_type: 'artus_talos'
+    communication_method: 'ModbusRTU'
+    baudrate: 115200
+    communication_channel_identifier: '/dev/ttyACM0'
+    hand_type: 'left'
+    start_robot: true
+    reset_on_start: 0
+    streaming_frequency: 20  # data/seconds
+    calibrate: true
+
+
+  right_hand_robot:
+    robot_connected: false
+    robot_type: 'artus_talos'
+    communication_method: 'ModbusRTU'
+    baudrate: 115200
+    communication_channel_identifier: '/dev/ttyACM0'
+    hand_type: 'right'
+    start_robot: false
+    reset_on_start: 0
+    streaming_frequency: 30  # data/seconds
+    calibrate: true
+
+logging:
+  level: 'INFO'
+  format: '%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+  # true = write log lines from a background thread, to keep console output out
+  # of a fast control loop. Lines can then appear after your own print()/input()
+  # output. Always on while a timing debug session is recording.
+  threaded: false
+
+# Timing debug log (artusapi.debug.TimingRecorder): one record per Modbus
+# transaction with its timestamps, the targets sent and the feedback received.
+# Each run writes a new session-<date>-<time> directory under output_dir.
+debug:
+  timing:
+    enabled: false
+    output_dir: './artus_timing_logs'
+    record_payloads: true   # false = timing only, no targets/feedback

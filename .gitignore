@@ -29,5 +29,10 @@ CLAUDE.md
 
 gripper_force_demo/
 
-# Standard Bots demo - real API token, never commit
-examples/StandardBotsDemo/standard_bots_config.yaml
+# Timing debug logs (artusapi.debug.TimingRecorder)
+artus_timing_logs/
+
+# Hand poses: keep only the two used by the general example
+data/hand_poses/*
+!data/hand_poses/grasp_open.json
+!data/hand_poses/grasp_example.json
