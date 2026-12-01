@@ -79,12 +79,11 @@ class ArtusTalos(ArtusBase):
         # add force sensor feedback type
         self.available_feedback_types.append("feedback_force_sensor_start_reg")
 
-        # speeds
-        self.max_velocity = 300
-        self.min_velocity = 0
-        self.default_velocity = 200
+        # speeds (deg/s), from the protocol definitions
+        # (common/artus_protocol_robots.py; never typed here)
+        self._load_speed_ranges("talos")
 
-        # forces
-        self.max_force = 40
-        self.min_force = 2
-        self.default_force = 16
+        # effort = joint torque (Nm), from the protocol definitions
+        # (common/artus_protocol_robots.py; never typed here). Was fingertip
+        # force (N), 2..40, until the firmware moved to joint torque.
+        self._load_effort_ranges("talos")

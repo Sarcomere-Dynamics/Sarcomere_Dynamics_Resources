@@ -148,12 +148,10 @@ class ArtusDex(ArtusBase):
             "pinky_ext",
         ]
 
-        # speeds (deg/s)
-        self.max_velocity = 900
-        self.min_velocity = 0
-        self.default_velocity = 150
+        # speeds (deg/s), per joint, from the protocol definitions
+        # (common/artus_protocol_robots.py; never typed here)
+        self._load_speed_ranges("dex")
 
-        # forces (N)
-        self.max_force = 20
-        self.min_force = 0
-        self.default_force = 10
+        # effort = joint torque (Nm), per joint, from the protocol definitions
+        # (common/artus_protocol_robots.py; never typed here)
+        self._load_effort_ranges("dex")
