@@ -10,6 +10,7 @@
 
 import logging
 
+from ...common.artus_protocol_robots import ROBOT_EFFORT, ROBOT_SPEED
 from ...common.modbus_map import ModbusMap
 
 """Base robot model shared by all ARTUS BLDC-actuated hand variants."""
@@ -129,6 +130,16 @@ class ArtusBase:
                 self.default_angle = default_angle
                 self.target_angle = target_angle
                 self.target_force = target_force
+                # Effort range for this joint; None until the robot model loads
+                # it (ArtusBase._load_effort_ranges).
+                self.max_force = None
+                self.min_force = None
+                self.default_force = None
+                # Speed range for this joint, in the robot's speed unit; None
+                # until the robot model loads it (ArtusBase._load_speed_ranges).
+                self.max_velocity = None
+                self.min_velocity = None
+                self.default_velocity = None
                 self.target_velocity = None
                 self.feedback_angle = 0
                 self.feedback_current = 0
@@ -333,14 +344,90 @@ class ArtusBase:
                 # TODO logging
         return joints
 
+    def _load_effort_ranges(self, robot_key: str):
+        """Loads this robot's effort kind, unit and per-joint range.
+
+        The numbers come from ``common/artus_protocol_robots.py``, which is
+        generated from the same protocol definitions the firmware is built
+        from. "Effort" is what the ``target_force`` / ``feedback_force``
+        fields carry: joint torque [Nm] on Dex and Talos, force [N] on
+        Scorpion. Nothing here converts effort to motor current; the
+        firmware does that and enforces the current limits.
+
+        Sets ``effort_kind`` / ``effort_unit``, each joint's ``max_force`` /
+        ``min_force`` / ``default_force``, and the robot-wide ``max_force``
+        (largest joint maximum), ``min_force`` and ``default_force``
+        (smallest joint default).
+
+        Args:
+            robot_key: Key into ``ROBOT_EFFORT`` ('dex', 'talos', 'scorpion').
+
+        Raises:
+            ValueError: If the generated joint names do not match this
+                model's ``joint_names`` (the two sources have drifted).
+        """
+        effort = ROBOT_EFFORT[robot_key]
+        by_name = {joint["name"]: joint for joint in effort["joints"]}
+        if set(by_name) != set(self.hand_joints):
+            raise ValueError(
+                f"{robot_key}: joints in artus_protocol_robots.py "
+                f"{sorted(by_name)} do not match the model's {sorted(self.hand_joints)}"
+            )
+        self.effort_kind = effort["kind"]
+        self.effort_unit = effort["unit"]
+        for name, joint in self.hand_joints.items():
+            joint.max_force = by_name[name]["max"]
+            joint.min_force = 0.0
+            joint.default_force = by_name[name]["default"]
+        self.max_force = max(j.max_force for j in self.hand_joints.values())
+        self.min_force = 0.0
+        self.default_force = min(j.default_force for j in self.hand_joints.values())
+
+    def _load_speed_ranges(self, robot_key: str):
+        """Loads this robot's speed unit and per-joint speed range.
+
+        The numbers come from ``common/artus_protocol_robots.py``, generated
+        from the same protocol definitions the firmware is built from: a
+        joint's maximum is where one of its motors reaches its speed limit.
+
+        Sets ``speed_unit``, each joint's ``max_velocity`` / ``min_velocity`` /
+        ``default_velocity``, and the robot-wide ``max_velocity`` (largest
+        joint maximum), ``min_velocity`` and ``default_velocity`` (smallest
+        joint default).
+
+        Args:
+            robot_key: Key into ``ROBOT_SPEED`` ('dex', 'talos', 'scorpion').
+
+        Raises:
+            ValueError: If the generated joint names do not match this
+                model's ``joint_names`` (the two sources have drifted).
+        """
+        speed = ROBOT_SPEED[robot_key]
+        by_name = {joint["name"]: joint for joint in speed["joints"]}
+        if set(by_name) != set(self.hand_joints):
+            raise ValueError(
+                f"{robot_key}: joints in artus_protocol_robots.py "
+                f"{sorted(by_name)} do not match the model's {sorted(self.hand_joints)}"
+            )
+        self.speed_unit = speed["unit"]
+        for name, joint in self.hand_joints.items():
+            joint.max_velocity = by_name[name]["max"]
+            joint.min_velocity = 0
+            joint.default_velocity = by_name[name]["default"]
+        self.max_velocity = max(j.max_velocity for j in self.hand_joints.values())
+        self.min_velocity = 0
+        self.default_velocity = min(
+            j.default_velocity for j in self.hand_joints.values()
+        )
+
     def _check_joint_forces(self, joints):
         """Clamps joint force values to each joint's max_force/min_force.
 
         Note:
-            Iterates ``self.hand_joints`` as ``Joint`` objects but indexes
-            ``joints`` positionally via ``joint.index`` and reads
-            ``joint.max_force``/``joint.min_force``, which are not set by
-            the base ``Joint`` class.
+            Indexes ``joints`` positionally via ``joint.index``. The limits
+            are set by ``_load_effort_ranges`` (Dex, Talos, Scorpion); on a
+            model that never loaded them they are None and this cannot be
+            used. Not called by the API today.
 
         Args:
             joints: Indexable collection of force values, addressed by
@@ -349,7 +436,7 @@ class ArtusBase:
         Returns:
             The same ``joints`` collection, with values clamped.
         """
-        for joint in self.hand_joints:
+        for joint in self.hand_joints.values():
             joints[joint.index] = min(joints[joint.index], joint.max_force)
             # TODO logging
             joints[joint.index] = max(joints[joint.index], joint.min_force)

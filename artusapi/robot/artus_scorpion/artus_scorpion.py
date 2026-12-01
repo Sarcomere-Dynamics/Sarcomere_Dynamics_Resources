@@ -67,15 +67,13 @@ class ArtusScorpion(ArtusBase):
 
         self.logger = logger
 
-        # speeds
-        self.max_velocity = 70  # mm/s
-        self.min_velocity = 0
-        self.default_velocity = 50  # mm/s
+        # speeds (mm/s), from the protocol definitions
+        # (common/artus_protocol_robots.py; never typed here)
+        self._load_speed_ranges("scorpion")
 
-        # forces
-        self.max_force = 100  # N
-        self.min_force = 0  # N
-        self.default_force = 20  # N
+        # effort = force at the jaws (N), from the protocol definitions
+        # (common/artus_protocol_robots.py; never typed here)
+        self._load_effort_ranges("scorpion")
 
     def set_joint_targets_by_name(self, joints: dict):
         """Sets target angle/velocity/force on the single gripper joint.

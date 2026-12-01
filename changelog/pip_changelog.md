@@ -1,5 +1,13 @@
 # Pip Changelog
 
+## 3.0.2
+
+- Effort and speed ranges for ARTUS Dex, Talos and Scorpion now come from the protocol definitions the firmware is built from (`artusapi/common/artus_protocol_robots.py`, generated)
+- Each joint carries its own `max_force` / `min_force` / `default_force` and `max_velocity` / `min_velocity` / `default_velocity`
+- ARTUS Talos effort is joint torque in Nm (was fingertip force in N); ARTUS Dex ranges are joint torque in Nm
+- New `effort_kind`, `effort_unit` and `speed_unit` on the robot models
+- See [2026-12.md](2026-12.md)
+
 ## 3.0.1
 
 - Serial round trip cut from about 2.3 ms to under 1 ms (new low-latency serial client)

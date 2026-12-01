@@ -195,7 +195,7 @@ class ArtusAPI:
                 "units": {
                     "position": "deg",
                     "velocity": "deg/s",
-                    "force": "Nm (Dex joint torque) or N (fingertip force)",
+                    "force": "Nm (Dex and Talos joint torque) or N (Scorpion force at the jaws)",
                 },
             },
             logger=self.logger,

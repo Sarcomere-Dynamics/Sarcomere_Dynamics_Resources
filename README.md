@@ -13,6 +13,7 @@ For further technical support, contact <info@sarcomeredynamics.com>.
 - [Supported Hardware](#supported-hardware)
 - [Installation](#installation)
 - [Usage Guide](#usage-guide)
+- [Generated Files](#generated-files)
 - [Revision Control](#revision-control)
 
 ## Supported Hardware
@@ -50,10 +51,17 @@ For the latest development version of **artusapi**, this repository may be clone
 
 [Click here to read a guide on how to interact with **artusapi**.](/docs/guide/guide.md)
 
+## Generated Files
+
+`artusapi/common/artus_protocol_robots.py` is generated from Sarcomere's protocol definitions, which the hand's firmware is built from too. Please do not edit it: a test fails if it is changed by hand. To request a change to a value in it, open an issue.
+
+Maintainers: update it with `tools/sync_protocols.py` (run it with `--help` for details).
+
 ## Revision Control
 
 |     Date      | Revision |                     Changelog                      | Pip Release |
 | :-----------: | :------: | :------------------------------------------------: | :---------: |
+| Dec. 01, 2026 |  v3.0.2  |        [2026-12.md](/changelog/2026-12.md)         |   v3.0.2    |
 | Nov. 30, 2026 |  v3.0.1  |        [2026-11.md](/changelog/2026-11.md)         |   v3.0.1    |
 | Oct. 09, 2026 |   v3.0   |        [2026-10.md](/changelog/2026-10.md)         |     N/A     |
 | Jul. 20, 2026 |   v2.1   |        [2026-07.md](/changelog/2026-07.md)         |   v2.0.0    |
