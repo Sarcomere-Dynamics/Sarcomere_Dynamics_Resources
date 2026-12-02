@@ -32,6 +32,9 @@ For further technical support, contact <info@sarcomeredynamics.com>.
 
 ## Installation
 
+**artusapi** requires Python 3.10 or newer. That covers the system Python of Ubuntu 22.04 (ROS 2 Humble)
+and Ubuntu 24.04 (ROS 2 Jazzy).
+
 Sarcomere Dynamics Inc. recommends installing **artusapi** via [**uv**](https://docs.astral.sh/uv/)
 
 ```bash
@@ -61,6 +64,7 @@ Maintainers: update it with `tools/sync_protocols.py` (run it with `--help` for 
 
 |     Date      | Revision |                     Changelog                      | Pip Release |
 | :-----------: | :------: | :------------------------------------------------: | :---------: |
+| Dec. 02, 2026 |  v3.0.3  |        [2026-12.md](/changelog/2026-12.md)         |   v3.0.3    |
 | Dec. 01, 2026 |  v3.0.2  |        [2026-12.md](/changelog/2026-12.md)         |   v3.0.2    |
 | Nov. 30, 2026 |  v3.0.1  |        [2026-11.md](/changelog/2026-11.md)         |   v3.0.1    |
 | Oct. 09, 2026 |   v3.0   |        [2026-10.md](/changelog/2026-10.md)         |     N/A     |

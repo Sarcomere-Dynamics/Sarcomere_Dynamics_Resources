@@ -1,5 +1,11 @@
 # Pip Changelog
 
+## 3.0.3
+
+- Supports Python 3.10 and 3.11 (was 3.12 and newer), so it installs on the system Python of Ubuntu 22.04 (ROS 2 Humble) as well as Ubuntu 24.04 (ROS 2 Jazzy)
+- Requires `pymodbus>=3.10.0` (was `>=3.5.0`); older pymodbus versions were accepted by the installer but could not talk to a hand
+- See [2026-12.md](2026-12.md)
+
 ## 3.0.2
 
 - Effort and speed ranges for ARTUS Dex, Talos and Scorpion now come from the protocol definitions the firmware is built from (`artusapi/common/artus_protocol_robots.py`, generated)

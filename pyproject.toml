@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "artusapi"
-version = "3.0.2"
+version = "3.0.3"
 description = "ArtusAPI for controlling ARTUS robots by Sarcomere Dynamics Inc."
 readme = "README.md"
 license-files = ["LICENSE"]
@@ -12,7 +12,7 @@ keywords = ["robotics", "artus", "sarcomere dynamics", "control"]
 authors = [
     { name = "Sarcomere Dynamics Inc.", email = "support@sarcomeredynamics.com" },
 ]
-requires-python = ">=3.12"
+requires-python = ">=3.10"
 classifiers = [
     "Intended Audience :: Developers",
     "Intended Audience :: Manufacturing",
@@ -30,6 +30,8 @@ classifiers = [
     "Development Status :: 4 - Beta",
     "Environment :: Web Environment",
     "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
@@ -38,7 +40,7 @@ classifiers = [
 ]
 dependencies = [
     "esptool>=5.4.0",
-    "pymodbus>=3.5.0",
+    "pymodbus>=3.10.0",
     "pyserial>=3.5",
     "pyyaml>=6.0.3",
     "tqdm>=4.70.1",
