@@ -37,6 +37,8 @@ def make_api(robot, register_words: dict[int, list[int]]):
 
     comm.receive_data.side_effect = receive_data
     api._communication_handler = comm
+    api._rate_limiter = MagicMock()  # reads take a send slot; no real waiting here
+    api._slot_held = False
     return api, comm
 
 

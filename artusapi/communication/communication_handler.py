@@ -267,10 +267,10 @@ class CommunicationHandler:
             raise ValueError("Received data is not a 16-bit value")
         return None  # Continue waiting
 
-    def wait_for_ready(self, timeout=15, vis=False, acceptable_state=None):
+    def wait_for_ready(self, timeout=15, vis=False, acceptable_state=None, pace=None):
         """Polls the hand until it reports an acceptable actuator state.
 
-        Repeatedly calls `_check_robot_state` (roughly every 0.3s) and logs
+        Repeatedly calls `_check_robot_state` (one poll per `pace()` call) and logs
         the decoded ActuatorState/TrajectoryReturn on each poll, until the
         masked state matches one of the acceptable states or `timeout`
         elapses.
@@ -281,6 +281,9 @@ class CommunicationHandler:
             acceptable_state: A single ActuatorState value to wait for. If
                 None, waits for any of ACTUATOR_IDLE, ACTUATOR_ERROR,
                 ACTUATOR_READY, or ACTUATOR_ACTIVE.
+            pace: Called before every poll. ArtusAPI passes the function that
+                waits for the next send slot, so the polls keep to the
+                streaming frequency. None polls without waiting.
 
         Returns:
             The masked actuator state (int) once it matches one of the
@@ -304,6 +307,8 @@ class CommunicationHandler:
             else None
         )
         while True:
+            if pace is not None:
+                pace()
             raw_state = self._check_robot_state()
             actuator_state = raw_state & 0x0F
             trajectory_state = (raw_state >> 4) & 0x0F

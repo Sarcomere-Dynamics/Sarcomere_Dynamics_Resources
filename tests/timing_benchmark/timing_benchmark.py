@@ -40,7 +40,8 @@ import time
 PROJECT_ROOT = os.path.dirname(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 )
-sys.path.append(PROJECT_ROOT)
+# first on the path: the repository's artusapi, not a pip-installed copy
+sys.path.insert(0, PROJECT_ROOT)
 
 from artusapi import ArtusAPI
 from artusapi.common.rate_limiter import RateLimiter
@@ -69,8 +70,7 @@ def run(api: ArtusAPI, rate_hz: float, duration_s: float, mode: str) -> None:
         if mode == "readwrite":
             api.set_get_joint_angles(home)  # waits for its send slot itself
         else:
-            api.wait_for_com_freq()
-            api.get_joint_angles()
+            api.get_joint_angles()  # so does a read
         cycles += 1
     elapsed = time.perf_counter() - start
     api.timing.mark("benchmark_end", rate_hz=rate_hz, cycles=cycles)

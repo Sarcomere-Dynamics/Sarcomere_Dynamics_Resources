@@ -32,6 +32,9 @@ gripper_force_demo/
 # Timing debug logs (artusapi.debug.TimingRecorder)
 artus_timing_logs/
 
+# Dex command-tracking sessions (tests/dex_tracking/dex_tracking.py)
+dex_tracking_logs/
+
 # Hand poses: keep only the two used by the general example
 data/hand_poses/*
 !data/hand_poses/grasp_open.json

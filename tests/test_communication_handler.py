@@ -104,6 +104,19 @@ class TestNewCommunicationMocked(unittest.TestCase):
         logged = " ".join(str(c.args[0]) for c in log_info.call_args_list)
         self.assertIn(TrajectoryReturn.TRAJECTORY_COMPLETE.name, logged)
 
+    def test_wait_for_ready_paces_every_poll(self):
+        """Verifies wait_for_ready calls pace before each status poll."""
+        inst = MagicMock()
+        inst.receive.side_effect = [0x03, 0x03, 0x01]  # two not-ready polls, then IDLE
+        nc = self._make_nc(inst)
+        nc.open_connection()
+        pace = MagicMock()
+        with patch("time.sleep"):
+            nc.wait_for_ready(
+                acceptable_state=ActuatorState.ACTUATOR_IDLE.value, pace=pace
+            )
+        self.assertEqual(pace.call_count, 3)
+
 
 if __name__ == "__main__":
     unittest.main()

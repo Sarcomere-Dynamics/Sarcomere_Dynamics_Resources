@@ -146,6 +146,9 @@ class ArtusAPI:
 
         self._communication_period = 1 / settings["communication_frequency"]
         self._rate_limiter = RateLimiter(self._communication_period)
+        # True between an explicit wait_for_com_freq() and the transaction
+        # that uses the slot it waited for (see _take_slot).
+        self._slot_held = False
 
         self.timing = self._create_timing_recorder(timing_log)
         self._communication_handler.timing = self.timing
@@ -414,6 +417,7 @@ class ArtusAPI:
             List of decoded values, in bus order.
         """
         self._timing_begin_cycle()
+        self._take_slot()
         feedback_data = self._communication_handler.receive_data(
             amount_dat=self._feedback_register_count(feedback_reg_key),
             start=ModbusMap().modbus_reg_map[feedback_reg_key],
@@ -518,16 +522,43 @@ class ArtusAPI:
     def wait_for_com_freq(self):
         """Blocks until the next send slot of the configured frequency.
 
+        Every call that puts a transaction on the bus waits for its slot
+        itself, so this is only needed to line something else up with the
+        schedule. The slot waited for here is used by the next transaction,
+        which then does not wait a second time.
+
+        Use it to keep targets fresh in a streaming loop: a target call
+        packs its values before it waits for the slot, so they can be up to
+        one communication period old when sent. Call this first, compute the
+        targets when it returns, then send them; they go out at once.
+
         Returns:
             True once it is safe to send the next command.
         """
+        self._wait_slot()
+        self._slot_held = True
+        return True
+
+    def _wait_slot(self):
+        """Blocks until the next send slot and notes the wait in the timing log."""
         timing = self.timing
         if timing is None:
             self._rate_limiter.wait()
-            return True
+            return
         t_wait = time.perf_counter_ns()
         timing.note_wait(t_wait, self._rate_limiter.wait())
-        return True
+
+    def _take_slot(self):
+        """Takes one send slot for the transaction about to go on the bus.
+
+        Called right before every transaction, so no two of them are closer
+        than one communication period. Uses the slot a preceding
+        ``wait_for_com_freq()`` already waited for, if there is one.
+        """
+        if self._slot_held:
+            self._slot_held = False
+            return
+        self._wait_slot()
 
     def _timing_begin_cycle(self):
         """Starts a new timing cycle for the API call being entered."""
@@ -602,6 +633,7 @@ class ArtusAPI:
         )
 
         self.control_type = control_type
+        self._take_slot()
         self._communication_handler.send_data(wake_command)
         self._rate_limiter.reset()
 
@@ -610,7 +642,9 @@ class ArtusAPI:
             self.awake = True
             return
 
-        ready_result = self._communication_handler.wait_for_ready(vis=False, timeout=30)
+        ready_result = self._communication_handler.wait_for_ready(
+            vis=False, timeout=30, pace=self._take_slot
+        )
         if not ready_result:
             self.logger.error("Hand timed out waiting for ready")
         elif ready_result == ActuatorState.ACTUATOR_SLEEP.value:
@@ -623,6 +657,7 @@ class ArtusAPI:
     def sleep(self):
         """Sends the sleep command, putting the hand into a low-power/idle state."""
         sleep_command = self._command_handler.get_sleep_command()
+        self._take_slot()
         self._communication_handler.send_data(sleep_command)
         self._rate_limiter.reset()
 
@@ -636,6 +671,7 @@ class ArtusAPI:
         return to ACTUATOR_IDLE, then ``wake_up()`` before moving again.
         """
         estop_command = self._command_handler.get_estop_command()
+        self._take_slot()
         self._communication_handler.send_data(estop_command)
         self._rate_limiter.reset()
         self.awake = False
@@ -670,6 +706,7 @@ class ArtusAPI:
         ``ACTUATOR_IDLE`` and all joint error_report values zeroed).
         """
         clear_errors_command = self._command_handler.get_clear_errors_command()
+        self._take_slot()
         self._communication_handler.send_data(clear_errors_command)
         self._rate_limiter.reset()
 
@@ -680,6 +717,8 @@ class ArtusAPI:
             Tuple of (actuator_state_name, trajectory_return_name) as
             strings, or None if the raw status value could not be decoded.
         """
+        robot_state = None
+        self._take_slot()
         try:
             robot_state = self._communication_handler._check_robot_state()
             actuator_state = ActuatorState(robot_state & 0b00001111).name
@@ -713,6 +752,7 @@ class ArtusAPI:
             self.logger.info(f"Calibrating joint {joint}")
             calibrate_cmd.append(joint)
 
+        self._take_slot()
         self._communication_handler.send_data(calibrate_cmd)
         if not wait:
             self.state = ActuatorState.ACTUATOR_CALIBRATING_LL.value
@@ -722,7 +762,9 @@ class ArtusAPI:
         self.state = ActuatorState.ACTUATOR_CALIBRATING_STROKE.value
 
         # wait for hand state ready
-        if not self._communication_handler.wait_for_ready(vis=True, timeout=10):
+        if not self._communication_handler.wait_for_ready(
+            vis=True, timeout=10, pace=self._take_slot
+        ):
             self.logger.error("Hand timed out waiting for ready")
         else:
             self.logger.info("Hand ready")
@@ -739,6 +781,18 @@ class ArtusAPI:
             injected_control_type: If provided, overrides the derived
                 available-control bitmask with this control type instead of
                 using what ``joints`` implies.
+
+        Warning:
+            The targets can be up to one communication period old when they
+            reach the hand (20 ms at 50 Hz). The command is packed from
+            ``joints`` first and then waits for its send slot, so in a
+            steady loop the values on the bus were computed almost a full
+            period earlier. To send fresh targets, call
+            ``wait_for_com_freq()`` first, compute the targets after it
+            returns, then call this: the write uses the slot already waited
+            for and goes out at once. With more than one field, only the
+            first write uses that slot; each further field waits one more
+            period.
 
         Returns:
             True if the command was sent successfully, False if the joint
@@ -765,7 +819,12 @@ class ArtusAPI:
             set_joint_targets_cmd = self._command_handler.get_target_position_command(
                 self._robot_handler.robot.hand_joints
             )
-            self.wait_for_com_freq()
+            # Stale targets: the command above is already packed, and this
+            # wait can last up to one communication period. Nothing is
+            # queued; the packed values are simply that old when they go
+            # out. A caller avoids it with wait_for_com_freq() before
+            # computing the targets (see the docstring).
+            self._take_slot()
             self._communication_handler.send_data(
                 set_joint_targets_cmd, CommandType.TARGET_COMMAND.value
             )
@@ -779,7 +838,7 @@ class ArtusAPI:
             set_joint_targets_cmd = self._command_handler.get_target_velocity_command(
                 self._robot_handler.robot.hand_joints
             )
-            self.wait_for_com_freq()
+            self._take_slot()
             self._communication_handler.send_data(
                 set_joint_targets_cmd, CommandType.TARGET_COMMAND.value
             )
@@ -794,7 +853,7 @@ class ArtusAPI:
             set_joint_targets_cmd = self._command_handler.get_target_force_command(
                 self._robot_handler.robot.hand_joints
             )
-            self.wait_for_com_freq()
+            self._take_slot()
             self._communication_handler.send_data(
                 set_joint_targets_cmd, CommandType.TARGET_COMMAND.value
             )
@@ -813,9 +872,8 @@ class ArtusAPI:
         robot_set_home_position_cmd = self._command_handler.get_target_position_command(
             self._robot_handler.robot.hand_joints
         )
-        if not self._check_communication_frequency():
-            return False
         self._timing_begin_cycle()
+        self._take_slot()
         self._communication_handler.send_data(
             robot_set_home_position_cmd, CommandType.TARGET_COMMAND.value
         )
@@ -1235,7 +1293,7 @@ class ArtusAPI:
         read_start = ModbusMap().modbus_reg_map[feedback_reg_key]
         read_count = self._feedback_register_count(feedback_reg_key)
 
-        self.wait_for_com_freq()
+        self._take_slot()
         feedback_data = self._communication_handler.send_receive_data(
             read_start, read_count, write_start, write_values
         )
@@ -1319,11 +1377,13 @@ class ArtusAPI:
             self.logger.error(f"Invalid joint number: {joints}")
             return
         reset_command = self._command_handler.get_reset_command(joints)
-        self.wait_for_com_freq()
+        self._take_slot()
         self._communication_handler.send_data(reset_command)
 
         # wait for hand state ready
-        if not self._communication_handler.wait_for_ready(vis=False):
+        if not self._communication_handler.wait_for_ready(
+            vis=False, pace=self._take_slot
+        ):
             self.logger.error("Hand timed out waiting for ready")
         else:
             self.logger.info("Hand ready")
@@ -1343,11 +1403,13 @@ class ArtusAPI:
             self.logger.error(f"Invalid joint number: {joints}")
             return
         soft_reset_command = self._command_handler.get_soft_reset_command(joints)
-        self.wait_for_com_freq()
+        self._take_slot()
         self._communication_handler.send_data(soft_reset_command)
 
         # wait for hand state ready
-        if not self._communication_handler.wait_for_ready(vis=False):
+        if not self._communication_handler.wait_for_ready(
+            vis=False, pace=self._take_slot
+        ):
             self.logger.error("Hand timed out waiting for ready")
         else:
             self.logger.info("Hand ready")
@@ -1392,6 +1454,7 @@ class ArtusAPI:
         # send commmand
         firmware_cmd = self._command_handler.get_firmware_command(drivers_to_flash)
         # sent firmware upload command to command register
+        self._take_slot()
         self._communication_handler.send_data(firmware_cmd)
         self._rate_limiter.reset()
 
@@ -1435,10 +1498,12 @@ class ArtusAPI:
 
         for config_type in config_types:
             config_command = self._command_handler.update_config_command(config_type)
+            self._take_slot()
             self._communication_handler.send_data(config_command)
 
             ready_result = self._communication_handler.wait_for_ready(
                 vis=False,
+                pace=self._take_slot,
                 acceptable_state=ActuatorState.ACTUATOR_CONFIG.value,
                 timeout=30,
             )
@@ -1449,12 +1514,14 @@ class ArtusAPI:
             length_command = self._command_handler.update_config_len_command(
                 regs[config_type], values[config_type]
             )
+            self._take_slot()
             self._communication_handler.send_data(
                 length_command, CommandType.CONFIG_COMMAND.value
             )
 
             ready_result = self._communication_handler.wait_for_ready(
                 vis=False,
+                pace=self._take_slot,
                 acceptable_state=ActuatorState.ACTUATOR_CONFIG_FINISH.value,
                 timeout=10,
             )
@@ -1464,6 +1531,7 @@ class ArtusAPI:
                 self.logger.info(f"Finished writing {labels[config_type]}")
             time.sleep(0.2)
 
+        self._take_slot()
         feedback_data = self._communication_handler.receive_data(
             amount_dat=4,
             start=ModbusMap().modbus_reg_map["feedback_position_start_reg"],

@@ -31,7 +31,8 @@ import time
 PROJECT_ROOT = os.path.dirname(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 )
-sys.path.append(PROJECT_ROOT)
+# first on the path: the repository's artusapi, not a pip-installed copy
+sys.path.insert(0, PROJECT_ROOT)
 
 from artusapi import ArtusAPI
 

@@ -54,6 +54,20 @@ For the latest development version of **artusapi**, this repository may be clone
 
 [Click here to read a guide on how to interact with **artusapi**.](/docs/guide/guide.md)
 
+> [!WARNING]
+> **Targets can be up to one communication period old when they reach the hand** (20 ms at the
+> default 50 Hz). Every call that talks to the hand waits for its send slot, and `set_joint_targets()`
+> packs its values before it waits. There is no queue: the call blocks, and the values it packed are
+> sent when the slot comes. In a streaming loop, call `wait_for_com_freq()` first, compute the targets
+> when it returns, then send them; that write goes out at once.
+>
+> ```python
+> while streaming:
+>     artus.wait_for_com_freq()          # wait for the send slot
+>     targets = compute_targets()        # as late as possible
+>     artus.set_joint_targets(targets)   # uses the slot, no second wait
+> ```
+
 ## Generated Files
 
 `artusapi/common/artus_protocol_robots.py` is generated from Sarcomere's protocol definitions, which the hand's firmware is built from too. Please do not edit it: a test fails if it is changed by hand. To request a change to a value in it, open an issue.

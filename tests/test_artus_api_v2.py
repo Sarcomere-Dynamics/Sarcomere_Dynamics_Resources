@@ -502,5 +502,75 @@ logging:
         gfd.assert_called_once_with("feedback_position_start_reg")
 
 
+class TestSendSlots(unittest.TestCase):
+    """Every call that puts a transaction on the bus takes one send slot."""
+
+    def setUp(self):
+        self.api, self.comm = build_api(robot_type="artus_dex", hand_type="right")
+        self.api.awake = True
+        self.limiter = MagicMock()
+        self.api._rate_limiter = self.limiter
+        self.comm.receive_data.return_value = [0] * 64
+        self.comm.send_receive_data.return_value = [0] * 64
+
+    def _slots(self, call, *args, **kwargs):
+        self.limiter.wait.reset_mock()
+        call(*args, **kwargs)
+        return self.limiter.wait.call_count
+
+    def test_one_slot_per_transaction(self):
+        """Verifies each command and read waits for exactly one slot per transaction."""
+        api = self.api
+        one_slot = [
+            (api.sleep,),
+            (api.estop,),
+            (api.clear_errors,),
+            (api.get_robot_status,),
+            (api.set_home_position,),
+            (api.get_joint_angles,),
+            (api.get_joint_speeds,),
+            (api.get_joint_forces,),
+            (api.get_joint_temperatures,),
+            (api.get_error_report,),
+            (api.get_fault_report,),
+            (api.get_last_command_result,),
+            (api.get_motor_status,),
+            (api.reset, 1),
+            (api.soft_reset, 1),
+            (api.calibrate, 0, False),
+            (api.set_joint_targets, {"index_flex": {"target_angle": 5}}),
+            (api.set_get_joint_angles, {"index_flex": {"target_angle": 5}}),
+        ]
+        for call, *args in one_slot:
+            with self.subTest(call=call.__name__):
+                self.assertEqual(self._slots(call, *args), 1)
+        self.assertEqual(self._slots(api.wake_up, wait=False), 1)
+        self.assertEqual(self._slots(api.get_motor_diagnostics), 3)
+
+    def test_set_home_position_is_not_dropped(self):
+        """Verifies set_home_position waits and sends even right after another command."""
+        self.api.clear_errors()
+        self.comm.send_data.reset_mock()
+        self.api.set_home_position()
+        self.comm.send_data.assert_called_once()
+
+    def test_explicit_wait_is_used_by_the_next_transaction(self):
+        """Verifies wait_for_com_freq() followed by a call takes one slot, not two."""
+        self.limiter.wait.reset_mock()
+        self.api.wait_for_com_freq()
+        self.api.get_joint_angles()
+        self.assertEqual(self.limiter.wait.call_count, 1)
+        self.api.get_joint_angles()
+        self.assertEqual(self.limiter.wait.call_count, 2)
+
+    def test_ready_polls_are_paced(self):
+        """Verifies the polls of wait_for_ready are handed the slot wait."""
+        self.api.wake_up()
+        pace = self.comm.wait_for_ready.call_args.kwargs["pace"]
+        self.limiter.wait.reset_mock()
+        pace()
+        self.assertEqual(self.limiter.wait.call_count, 1)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -103,7 +103,8 @@ or directly with pandas: `pd.read_json(".../timing.jsonl", lines=True)`.
   `logging.threaded: true` in the YAML to use the thread all the time.
 - One API call can issue several transactions. `set_joint_targets` with angle, velocity and force
   sends three writes, each in its own rate-limiter slot; they share a `cycle_id`.
-- Read calls (`get_joint_angles`, ...) do not wait for a send slot themselves. Call
-  `api.wait_for_com_freq()` before them in a loop.
+- Read calls (`get_joint_angles`, ...) wait for a send slot themselves, like the writes. A
+  preceding `api.wait_for_com_freq()` is not needed; if it is there, the read uses that slot
+  and does not wait again.
 - An `overrun` means the caller arrived a full period or more after its slot. A loop that cannot
   keep up and a pause between commands both show up this way.

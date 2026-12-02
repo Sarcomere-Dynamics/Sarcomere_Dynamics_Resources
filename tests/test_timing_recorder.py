@@ -354,7 +354,8 @@ class TestApiIntegration(unittest.TestCase):
             self.assertEqual(r["period_ns"], r["t_tx"] - prev["t_tx"])
 
         read = next(r for r in records if r.get("op") == "read")
-        self.assertIsNone(read["t_deadline"])
+        # a read takes a send slot too, one period after the last write
+        self.assertEqual(read["t_deadline"] - cycles[-1]["t_deadline"], 1_000_000)
         self.assertEqual(len(read["feedback"]), len(joints))
         self.assertEqual(records[-1]["label"], "done")
 

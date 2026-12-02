@@ -4,6 +4,9 @@
 
 - Supports Python 3.10 and 3.11 (was 3.12 and newer), so it installs on the system Python of Ubuntu 22.04 (ROS 2 Humble) as well as Ubuntu 24.04 (ROS 2 Jazzy)
 - Requires `pymodbus>=3.10.0` (was `>=3.5.0`); older pymodbus versions were accepted by the installer but could not talk to a hand
+- Every bus transaction, reads included, now waits for its own send slot; `wait_for_com_freq()` is optional and its slot is used by the next transaction
+- Targets can be up to one communication period old when sent; call `wait_for_com_freq()` before computing them to avoid it
+- `set_home_position()` waits for its slot instead of returning `False` when called too soon
 - See [2026-12.md](2026-12.md)
 
 ## 3.0.2
