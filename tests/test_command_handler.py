@@ -3,6 +3,7 @@
 import logging
 import struct
 import unittest
+import warnings
 from types import SimpleNamespace
 
 from artusapi.commands.command_handler import CommandHandler
@@ -103,7 +104,7 @@ class TestNewCommands(unittest.TestCase):
         w0 = struct.unpack("<H", b[0:2])[0]
         w1 = struct.unpack("<H", b[2:4])[0]
         out = self.nc.get_decoded_feedback_data(
-            [w0, w1], modbus_key="feedback_force_start_reg"
+            [w0, w1], modbus_key="feedback_effort_start_reg"
         )
         self.assertEqual(len(out), 1)
         self.assertAlmostEqual(out[0], 1.25, places=5)
@@ -126,13 +127,23 @@ class TestNewCommands(unittest.TestCase):
         self.assertEqual(out[0], self.nc.modbus_reg_map["target_velocity_start_reg"])
         self.assertIn(100, out)
 
-    def test_get_target_force_command_nonzero(self):
-        """Verifies the target force command starts at the correct register and packs a float payload."""
-        j = SimpleNamespace(target_force=2.5)
+    def test_get_target_effort_command_nonzero(self):
+        """Verifies the target effort command starts at the correct register and packs a float payload."""
+        j = SimpleNamespace(target_effort=2.5)
         hand = {"thumb_spread": j}
-        out = self.nc.get_target_force_command(hand)
-        self.assertEqual(out[0], self.nc.modbus_reg_map["target_force_start_reg"])
+        out = self.nc.get_target_effort_command(hand)
+        self.assertEqual(out[0], self.nc.modbus_reg_map["target_effort_start_reg"])
         self.assertGreater(len(out), 2)
+
+    def test_get_target_force_command_is_legacy_alias(self):
+        """Verifies get_target_force_command still packs effort and warns as legacy."""
+        j = SimpleNamespace(target_effort=2.5)
+        expected = self.nc.get_target_effort_command({"thumb_spread": j})
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            out = self.nc.get_target_force_command({"thumb_spread": j})
+        self.assertEqual(out, expected)
+        self.assertTrue(any(issubclass(w.category, DeprecationWarning) for w in caught))
 
     def test_fc17_feedback_word_counts(self):
         """Verifies register counts used by FC 0x17 set_get pairings for 16 joints."""
@@ -143,7 +154,7 @@ class TestNewCommands(unittest.TestCase):
 
         self.assertEqual(math.ceil(m["feedback_position_start_reg"] * n), 8)
         self.assertEqual(math.ceil(m["feedback_velocity_start_reg"] * n), 16)
-        self.assertEqual(math.ceil(m["feedback_force_start_reg"] * n), 32)
+        self.assertEqual(math.ceil(m["feedback_effort_start_reg"] * n), 32)
 
     def test_update_config_command(self):
         """Verifies the update-config command payload and its 0x44 opcode."""

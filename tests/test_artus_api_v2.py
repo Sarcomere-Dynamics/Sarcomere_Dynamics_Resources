@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import struct
 import unittest
+import warnings
 from unittest.mock import MagicMock, patch
 
 from artusapi.common.modbus_map import ModbusMap
@@ -194,15 +195,18 @@ logging:
         )
         api.awake = True
         reg = ModbusMap().modbus_reg_map["slave_id_reg"]
-        sid = api.get_feedback_data(start_reg=reg)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            sid = api.get_feedback_data(start_reg=reg)
         self.assertEqual(sid, 3)
+        self.assertFalse(any(issubclass(w.category, UserWarning) for w in caught))
 
     def test_helper_fill_dict_from_feedback(self):
-        """Verifies helper_fill_dict_from_feedback_data maps feedback values to joint names in order."""
+        """Verifies _helper_fill_dict_from_feedback_data maps feedback values to joint names in order."""
         api, _ = build_api()
         names = api._robot_handler.robot.joint_names
         data = list(range(len(names)))
-        d = api.helper_fill_dict_from_feedback_data(data)
+        d = api._helper_fill_dict_from_feedback_data(data)
         for i, n in enumerate(names):
             self.assertEqual(d[n], data[i])
 
@@ -227,17 +231,39 @@ logging:
             api.set_home_position()
         comm.send_data.assert_called()
 
-    def test_get_joint_forces_returns_dict(self):
-        """Verifies get_joint_forces returns one entry per joint."""
+    def test_get_joint_effort_returns_dict(self):
+        """Verifies get_joint_effort returns one entry per joint."""
         comm = MagicMock()
         n = 16
         regs = [0] * (2 * n)
         comm.receive_data.return_value = regs
         api, comm = build_api(communication_mock=comm)
         api.awake = True
-        out = api.get_joint_forces()
+        out = api.get_joint_effort()
         self.assertIsInstance(out, dict)
         self.assertEqual(len(out), n)
+
+    def test_get_joint_forces_is_legacy_alias(self):
+        """Verifies get_joint_forces still reads effort and warns as legacy."""
+        comm = MagicMock()
+        n = 16
+        comm.receive_data.return_value = [0] * (2 * n)
+        api, comm = build_api(communication_mock=comm)
+        api.awake = True
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            out = api.get_joint_forces()
+        self.assertEqual(len(out), n)
+        self.assertTrue(any(issubclass(w.category, DeprecationWarning) for w in caught))
+
+    def test_legacy_force_feedback_key_canonicalizes(self):
+        """Verifies the old force register name and address 250 resolve to effort."""
+        api, _ = build_api()
+        self.assertEqual(
+            api._resolve_feedback_key("feedback_force_start_reg"),
+            "feedback_effort_start_reg",
+        )
+        self.assertEqual(api._resolve_feedback_key(250), "feedback_effort_start_reg")
 
     def test_get_fingertip_forces_lite_plus(self):
         """Verifies get_fingertip_forces returns a dict for the artus_lite_plus hand."""
@@ -281,7 +307,7 @@ logging:
         """Verifies get_hand_feedback_data succeeds with get_feedback_data patched, for a lite hand."""
         api, _ = build_api(robot_type="artus_lite", hand_type="left")
         api.awake = True
-        with patch.object(api, "get_feedback_data", return_value={}):
+        with patch.object(api, "_get_feedback_data", return_value={}):
             self.assertTrue(api.get_hand_feedback_data())
 
     def test_get_config_writes_wifi_and_reads_ip(self):
@@ -309,20 +335,17 @@ logging:
         self.assertEqual(len(payload_call_types), 2)
 
     def test_string_to_registers(self):
-        """Verifies string_to_registers packs two chars per register and zero-pads odd-length strings."""
+        """Verifies _string_to_registers packs two chars per register and zero-pads odd-length strings."""
         api, _ = build_api()
-        self.assertEqual(api.string_to_registers("AB"), [0x4142])
+        self.assertEqual(api._string_to_registers("AB"), [0x4142])
         # odd-length strings are zero-padded to fill the last register
-        self.assertEqual(api.string_to_registers("A"), [0x4100])
+        self.assertEqual(api._string_to_registers("A"), [0x4100])
 
     def test_get_hand_feedback_data_talos_with_force_patch(self):
         """Verifies get_hand_feedback_data succeeds for a talos hand with angles and fingertip forces patched."""
         api, _ = build_api(robot_type="artus_talos", hand_type="left")
         api.awake = True
-        with (
-            patch.object(api, "get_feedback_data", return_value={}),
-            patch.object(api, "get_fingertip_forces", return_value={}),
-        ):
+        with patch.object(api, "_get_feedback_data", return_value={}):
             self.assertTrue(api.get_hand_feedback_data())
 
     def test_set_get_joint_angles_sends_fc17_request(self):
@@ -362,17 +385,43 @@ logging:
         _, read_count, _, _ = comm.send_receive_data.call_args[0]
         self.assertEqual(read_count, 16)
 
-    def test_set_get_joint_forces_read_count(self):
-        """Verifies set_get_joint_forces requests two registers per joint (float feedback)."""
+    def test_set_get_joint_effort_read_count(self):
+        """Verifies set_get_joint_effort requests two registers per joint (float feedback)."""
         comm = MagicMock()
-        comm.send_receive_data.return_value = [0] * 32  # force: 2 words/joint * 16
+        comm.send_receive_data.return_value = [0] * 32  # effort: 2 words/joint * 16
         api, comm = build_api(communication_mock=comm)
         api.awake = True
         with patch("artusapi.artusapi.time.perf_counter", return_value=10.0):
-            out = api.set_get_joint_forces({"thumb_spread": {"target_force": 1.5}})
+            out = api.set_get_joint_effort({"thumb_spread": {"target_force": 1.5}})
         _, read_count, _, _ = comm.send_receive_data.call_args[0]
         self.assertEqual(read_count, 32)
         self.assertEqual(len(out), 16)
+
+    def test_set_get_joint_effort_accepts_target_effort(self):
+        """Verifies set_get_joint_effort accepts the target_effort dict key."""
+        comm = MagicMock()
+        comm.send_receive_data.return_value = [0] * 32
+        api, comm = build_api(communication_mock=comm)
+        api.awake = True
+        with patch("artusapi.artusapi.time.perf_counter", return_value=10.0):
+            out = api.set_get_joint_effort({"thumb_spread": {"target_effort": 1.5}})
+        comm.send_receive_data.assert_called_once()
+        self.assertEqual(len(out), 16)
+
+    def test_set_get_joint_forces_is_legacy_alias(self):
+        """Verifies set_get_joint_forces still writes/reads effort and warns as legacy."""
+        comm = MagicMock()
+        comm.send_receive_data.return_value = [0] * 32
+        api, comm = build_api(communication_mock=comm)
+        api.awake = True
+        with (
+            patch("artusapi.artusapi.time.perf_counter", return_value=10.0),
+            warnings.catch_warnings(record=True) as caught,
+        ):
+            warnings.simplefilter("always")
+            out = api.set_get_joint_forces({"thumb_spread": {"target_effort": 1.5}})
+        self.assertEqual(len(out), 16)
+        self.assertTrue(any(issubclass(w.category, DeprecationWarning) for w in caught))
 
     def test_set_get_joint_angles_partial_dict_still_sends_full_command(self):
         """Verifies a single-joint update still packs/writes all joints (unset joints default to 0),
@@ -426,7 +475,7 @@ logging:
             api._feedback_register_count("feedback_velocity_start_reg"), joints
         )
         self.assertEqual(
-            api._feedback_register_count("feedback_force_start_reg"), joints * 2
+            api._feedback_register_count("feedback_effort_start_reg"), joints * 2
         )
 
     def test_feedback_register_count_fingertip_uses_sensor_count(self):
@@ -454,11 +503,20 @@ logging:
         comm.receive_data.return_value = [37]
         api, comm = build_api(communication_mock=comm)
         api.awake = True
-        by_key = api.get_feedback_data("feedback_avg_temperature_start_reg")
-        by_addr = api.get_feedback_data(
-            ModbusMap().modbus_reg_map["feedback_avg_temperature_start_reg"]
-        )
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            by_key = api.get_feedback_data("feedback_avg_temperature_start_reg")
+            by_addr = api.get_feedback_data(
+                ModbusMap().modbus_reg_map["feedback_avg_temperature_start_reg"]
+            )
         self.assertEqual(by_key, by_addr)
+        self.assertTrue(
+            any(
+                issubclass(w.category, UserWarning)
+                and "get_avg_temperature()" in str(w.message)
+                for w in caught
+            )
+        )
 
     def test_get_feedback_data_unknown_register_raises(self):
         """Verifies an unrecognized register address or key raises ValueError rather than KeyError."""
@@ -478,15 +536,24 @@ logging:
             words.extend(struct.unpack("<HH", struct.pack("<f", float(i))))
         comm.receive_data.return_value = words
         api.awake = True
-        out = api.get_feedback_data(ModbusMap().FINGERTIP_FEEDBACK_KEY)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            out = api.get_feedback_data(ModbusMap().FINGERTIP_FEEDBACK_KEY)
         self.assertEqual(set(out), set(sensors))
         self.assertEqual(out[sensors[0]], {"x": 0.0, "y": 1.0, "z": 2.0})
+        self.assertTrue(
+            any(
+                issubclass(w.category, UserWarning)
+                and "get_fingertip_forces()" in str(w.message)
+                for w in caught
+            )
+        )
 
     def test_get_hand_feedback_data_covers_every_available_type(self):
         """Verifies get_hand_feedback_data issues one read per available feedback type."""
         api, _ = build_api(robot_type="artus_lite_plus", hand_type="left")
         api.awake = True
-        with patch.object(api, "get_feedback_data") as gfd:
+        with patch.object(api, "_get_feedback_data") as gfd:
             self.assertTrue(api.get_hand_feedback_data())
         called = [c.args[0] for c in gfd.call_args_list]
         self.assertEqual(
@@ -497,9 +564,51 @@ logging:
         """Verifies get_joint_angles reads the feedback position block."""
         api, _ = build_api()
         api.awake = True
-        with patch.object(api, "get_feedback_data", return_value={"ok": 1}) as gfd:
+        with patch.object(api, "_get_feedback_data", return_value={"ok": 1}) as gfd:
             self.assertEqual(api.get_joint_angles(), {"ok": 1})
         gfd.assert_called_once_with("feedback_position_start_reg")
+
+    def test_get_joint_effort_reads_feedback_effort(self):
+        """Verifies get_joint_effort reads the feedback effort block."""
+        api, _ = build_api()
+        api.awake = True
+        with patch.object(api, "_get_feedback_data", return_value={"ok": 1}) as gfd:
+            self.assertEqual(api.get_joint_effort(), {"ok": 1})
+        gfd.assert_called_once_with("feedback_effort_start_reg")
+
+    def test_get_feedback_data_warns_toward_named_getter(self):
+        """Verifies get_feedback_data warns the caller to use the named getter."""
+        api, _ = build_api()
+        api.awake = True
+        with (
+            patch.object(api, "_get_feedback_data", return_value={}),
+            warnings.catch_warnings(record=True) as caught,
+        ):
+            warnings.simplefilter("always")
+            api.get_feedback_data("feedback_effort_start_reg")
+            api.get_feedback_data(250)
+        messages = [
+            str(w.message) for w in caught if issubclass(w.category, UserWarning)
+        ]
+        self.assertTrue(any("get_joint_effort()" in m for m in messages))
+        self.assertTrue(any("get_feedback_data(250)" in m for m in messages))
+
+    def test_get_joint_angles_warns_on_register_argument(self):
+        """Verifies get_joint_angles ignores a register argument and names the right getter."""
+        comm = MagicMock()
+        comm.receive_data.return_value = [0] * 8
+        api, comm = build_api(communication_mock=comm)
+        api.awake = True
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            api.get_joint_angles(250)
+        self.assertTrue(
+            any(
+                issubclass(w.category, UserWarning)
+                and "get_joint_effort()" in str(w.message)
+                for w in caught
+            )
+        )
 
 
 class TestSendSlots(unittest.TestCase):
@@ -529,7 +638,7 @@ class TestSendSlots(unittest.TestCase):
             (api.set_home_position,),
             (api.get_joint_angles,),
             (api.get_joint_speeds,),
-            (api.get_joint_forces,),
+            (api.get_joint_effort,),
             (api.get_joint_temperatures,),
             (api.get_error_report,),
             (api.get_fault_report,),

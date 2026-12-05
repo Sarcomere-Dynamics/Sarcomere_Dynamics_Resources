@@ -372,7 +372,7 @@ class TestApiIntegration(unittest.TestCase):
             _, records = load_timing_log(next(Path(tmp).iterdir()))
 
         self.assertEqual(
-            [r["target_field"] for r in records], ["position", "velocity", "force"]
+            [r["target_field"] for r in records], ["position", "velocity", "effort"]
         )
         self.assertEqual({r["cycle_id"] for r in records}, {1})
         self.assertTrue(all(r["op"] == "write" and r["ok"] for r in records))

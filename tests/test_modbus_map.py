@@ -68,6 +68,17 @@ class TestModbusMap(unittest.TestCase):
             self.assertIn(key, self.m.modbus_reg_map)
             self.assertIn(key, self.m.data_type_multiplier_map)
 
+    def test_feedback_getters_keys_are_in_the_register_map(self):
+        """Verifies every named-getter key is a canonical feedback register."""
+        for key, getter in self.m.FEEDBACK_GETTERS.items():
+            self.assertIn(key, self.m.modbus_reg_map)
+            self.assertEqual(self.m.canonicalize_reg_key(key), key)
+            self.assertTrue(getter.startswith("get_"))
+        self.assertNotIn("slave_id_reg", self.m.FEEDBACK_GETTERS)
+        self.assertEqual(
+            self.m.FEEDBACK_GETTERS["feedback_effort_start_reg"], "get_joint_effort"
+        )
+
     def test_fingertip_axes_match_names(self):
         """Verifies FINGERTIP_AXES matches the named axis tuple."""
         self.assertEqual(
@@ -91,7 +102,34 @@ class TestModbusMap(unittest.TestCase):
             self.m.feedback_register_count("feedback_velocity_start_reg", 16), 16
         )
         self.assertEqual(
-            self.m.feedback_register_count("feedback_force_start_reg", 16), 32
+            self.m.feedback_register_count("feedback_effort_start_reg", 16), 32
+        )
+
+    def test_legacy_force_keys_alias_effort_registers(self):
+        """Verifies the old force key names still address registers 50 and 250."""
+        regs = self.m.modbus_reg_map
+        mult = self.m.data_type_multiplier_map
+        self.assertEqual(regs["target_effort_start_reg"], 50)
+        self.assertEqual(regs["target_force_start_reg"], 50)
+        self.assertEqual(regs["feedback_effort_start_reg"], 250)
+        self.assertEqual(regs["feedback_force_start_reg"], 250)
+        self.assertEqual(
+            mult["target_effort_start_reg"], mult["target_force_start_reg"]
+        )
+        self.assertEqual(
+            mult["feedback_effort_start_reg"], mult["feedback_force_start_reg"]
+        )
+        self.assertEqual(
+            self.m.canonicalize_reg_key("feedback_force_start_reg"),
+            "feedback_effort_start_reg",
+        )
+        self.assertEqual(
+            self.m.canonicalize_reg_key("target_force_start_reg"),
+            "target_effort_start_reg",
+        )
+        self.assertEqual(
+            self.m.canonicalize_reg_key("feedback_effort_start_reg"),
+            "feedback_effort_start_reg",
         )
 
     def test_feedback_register_count_fingertip(self):

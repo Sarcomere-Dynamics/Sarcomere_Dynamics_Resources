@@ -19,11 +19,12 @@ See the LICENSE file in the repository for full details.
 
 import json
 import logging
-import threading
 import time
 from array import array
 from collections.abc import Callable
 from pathlib import Path
+
+from ..common.background_writer import BackgroundWriter
 
 META_FILE_NAME = "meta.json"
 LOG_FILE_NAME = "timing.jsonl"
@@ -40,7 +41,7 @@ RECORD_FIELDS = {
     "cycle_id": "Number of the API call that issued the transaction; one call can issue several.",
     "op": "'write' (FC 0x06/0x10), 'read' (FC 0x03) or 'readwrite' (FC 0x17).",
     "reg_key": "ModbusMap name of the feedback block that was read.",
-    "target_field": "'position', 'velocity' or 'force' for a target write.",
+    "target_field": "'position', 'velocity' or 'effort' for a target write.",
     "write_start": "First register written.",
     "read_start": "First register read.",
     "read_count": "Number of registers read.",
@@ -69,6 +70,11 @@ RECORD_FIELDS = {
     "hand_ts_us": "Reserved: hand-side timestamp of the feedback sample. Always null for now.",
     "hand_fb_seq": "Reserved: hand-side feedback sequence number. Always null for now.",
 }
+
+
+def _format_record(record: dict) -> str:
+    """One JSON line of the timing log."""
+    return json.dumps(record, default=str) + "\n"
 
 
 def _percentile(sorted_values, fraction: float):
@@ -157,8 +163,6 @@ class TimingRecorder:
         )
         self.records: list[dict] = []
 
-        self._lock = threading.Lock()
-        self._pending: list[dict] = []
         self._current: dict | None = None
         self._seq = 0
         self._cycle_id = 0
@@ -184,10 +188,8 @@ class TimingRecorder:
             "unix_time_ns": time.time_ns(),
         }
 
-        self._file = None
         self._closed = False
-        self._stop = threading.Event()
-        self._thread = None
+        self._writer = None
         if self.output_dir is not None:
             self.output_dir.mkdir(parents=True, exist_ok=True)
             header = {
@@ -205,17 +207,13 @@ class TimingRecorder:
             header.update(meta or {})
             with open(self.output_dir / META_FILE_NAME, "w", encoding="utf-8") as f:
                 json.dump(header, f, indent=2, default=str)
-            # Stays open for the whole session; close() closes it.
-            self._file = open(  # noqa: SIM115
-                self.output_dir / LOG_FILE_NAME, "w", encoding="utf-8"
+            self._writer = BackgroundWriter(
+                self.output_dir / LOG_FILE_NAME,
+                format_item=_format_record,
+                thread_name="artus-timing-writer",
+                flush_interval_s=flush_interval_s,
+                logger=self.logger,
             )
-            self._thread = threading.Thread(
-                target=self._writer_loop,
-                args=(flush_interval_s,),
-                name="artus-timing-writer",
-                daemon=True,
-            )
-            self._thread.start()
 
     # ------------------------------------------------------------------
     # Recording steps (called from the control loop)
@@ -414,40 +412,14 @@ class TimingRecorder:
     def _push(self, record: dict) -> None:
         if self._keep:
             self.records.append(record)
-        if self._file is not None:
-            with self._lock:
-                self._pending.append(record)
-
-    def _writer_loop(self, interval_s: float) -> None:
-        while not self._stop.wait(interval_s):
-            self._write_pending(yield_between=True)
-
-    def _write_pending(self, yield_between: bool = False) -> None:
-        """Writes the queued records to the log file.
-
-        Args:
-            yield_between: Give up the interpreter lock after every record.
-                The background thread does this so the control loop never
-                waits for more than one record to be formatted; formatting a
-                whole batch in one go would stall it for milliseconds.
-        """
-        with self._lock:
-            batch, self._pending = self._pending, []
-        if not batch or self._file is None:
-            return
-        try:
-            for record in batch:
-                self._file.write(json.dumps(record, default=str) + "\n")
-                if yield_between:
-                    time.sleep(0)
-            self._file.flush()
-        except (OSError, ValueError) as e:
-            self.logger.error(f"Timing log write failed: {e}")
+        if self._writer is not None:
+            self._writer.push(record)
 
     def flush(self) -> None:
         """Writes everything recorded so far to disk."""
         self._commit()
-        self._write_pending()
+        if self._writer is not None:
+            self._writer.flush()
 
     def close(self) -> None:
         """Stops the writer thread and writes the remaining records."""
@@ -455,13 +427,8 @@ class TimingRecorder:
             return
         self._closed = True
         self._commit()
-        self._stop.set()
-        if self._thread is not None:
-            self._thread.join(timeout=5)
-        self._write_pending()
-        if self._file is not None:
-            self._file.close()
-            self._file = None
+        if self._writer is not None:
+            self._writer.close()
 
     # ------------------------------------------------------------------
     # Summary

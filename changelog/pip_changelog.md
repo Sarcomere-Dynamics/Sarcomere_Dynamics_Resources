@@ -1,5 +1,16 @@
 # Pip Changelog
 
+## 3.0.4
+
+- Joint effort fields, methods, ModbusMap keys and range attributes use `effort` instead of `force` (`target_effort` / `get_joint_effort()` / `max_effort`; old names remain as legacy aliases)
+- Joint dicts accept `target_effort` or the legacy `target_force`
+- Named feedback getters are the public path; `get_feedback_data()` warns toward the matching method
+- Backward compatible with 3.0.3: every renamed attribute and method keeps its old name as a legacy alias, and `ArtusConfig` / `copy_default_config` are still exported
+- The `ArtusAPI.helper_*` methods and `string_to_registers` are internal; their old names still work and warn
+- Fingertip force sensors, register addresses 50 / 250, and `artus_protocol_robots.py` are unchanged
+- New data log: `ArtusAPI(data_log=True)` records every target and feedback value to a CSV table, one column per joint and quantity, with units in `schema.json`; `data.csv` rotates at `max_size_mb`, overwriting the oldest data (see [docs/guide/data_logging.md](../docs/guide/data_logging.md))
+- See [2026-12.md](2026-12.md)
+
 ## 3.0.3
 
 - Supports Python 3.10 and 3.11 (was 3.12 and newer), so it installs on the system Python of Ubuntu 22.04 (ROS 2 Humble) as well as Ubuntu 24.04 (ROS 2 Jazzy)

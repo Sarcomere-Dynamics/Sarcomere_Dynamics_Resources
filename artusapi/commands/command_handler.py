@@ -10,6 +10,7 @@
 
 import logging
 import struct
+import warnings
 from typing import Any, ClassVar
 
 from ..common.modbus_map import ModbusMap
@@ -33,14 +34,20 @@ class CommandHandler(ModbusMap):
             validate/trim decoded feedback lists.
         target_field_by_feedback_key: FC 0x17 pairs, mapping the feedback
             block read to ``(target field written, joint attribute)``.
+        target_attr_by_field: Target field (``position``, ``velocity``,
+            ``effort``) to the joint attribute holding its value.
         logger: Logger used for warnings/info about this command builder.
     """
 
     target_field_by_feedback_key: ClassVar[dict[str, tuple[str, str]]] = {
         "feedback_position_start_reg": ("position", "target_angle"),
         "feedback_velocity_start_reg": ("velocity", "target_velocity"),
-        "feedback_force_start_reg": ("force", "target_force"),
+        "feedback_effort_start_reg": ("effort", "target_effort"),
+        "feedback_force_start_reg": ("effort", "target_effort"),  # legacy alias
     }
+    target_attr_by_field: ClassVar[dict[str, str]] = dict(
+        target_field_by_feedback_key.values()
+    )
 
     def __init__(self, num_joints, logger=None):
         """Initializes the command builder for a hand with the given joint count.
@@ -193,29 +200,29 @@ class CommandHandler(ModbusMap):
 
         return tmp_list
 
-    def get_target_force_command(self, hand_joints: dict) -> list:
-        """Packs target joint forces into Modbus register words.
+    def get_target_effort_command(self, hand_joints: dict) -> list:
+        """Packs target joint effort into Modbus register words.
 
         Args:
             hand_joints: Sorted dictionary of hand joints by index; each
-                value must expose a ``target_force`` (or None).
+                value must expose a ``target_effort`` (or None).
 
         Returns:
             A list whose first element is the starting register address
-            (``target_force_start_reg``) and whose remaining elements are
+            (``target_effort_start_reg``) and whose remaining elements are
             pairs of uint16 words per joint (high word, low word)
             encoding an IEEE 754 little-endian float rounded to 2 decimal
-            places. Joints without a target force contribute (0, 0).
+            places. Joints without a target effort contribute (0, 0).
         """
         tmp_list = []
         starting_reg = self.modbus_reg_map[
-            "target_force_start_reg"
+            "target_effort_start_reg"
         ]  # get starting register
         tmp_list.append(starting_reg)
         for joint_data in hand_joints.values():
-            if joint_data.target_force is not None:
-                # round target force to 2 decimal places
-                tmp = round(joint_data.target_force, 2)
+            if joint_data.target_effort is not None:
+                # round target effort to 2 decimal places
+                tmp = round(joint_data.target_effort, 2)
                 byte_representation = struct.pack(
                     "<f", tmp
                 )  # Little-endian float to bytes
@@ -231,6 +238,19 @@ class CommandHandler(ModbusMap):
                 tmp_list.append(0)
                 tmp_list.append(0)
         return tmp_list
+
+    def get_target_force_command(self, hand_joints: dict) -> list:
+        """Legacy alias of :meth:`get_target_effort_command`.
+
+        .. deprecated::
+            Use :meth:`get_target_effort_command` instead.
+        """
+        warnings.warn(
+            "get_target_force_command() is legacy; use get_target_effort_command()",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return self.get_target_effort_command(hand_joints)
 
     def get_decoded_feedback_data(
         self, feedback_data: list, modbus_key: str = "feedback_register"
@@ -259,7 +279,7 @@ class CommandHandler(ModbusMap):
             value type.
         """
 
-        def helper_decode_feedback_16b_8b(data: list) -> list:
+        def _helper_decode_feedback_16b_8b(data: list) -> list:
             """Decodes packed feedback/temperature values (splits 16-bit values into two signed 8-bit values).
 
             Args:
@@ -288,7 +308,7 @@ class CommandHandler(ModbusMap):
                 decoded_data.pop()
             return decoded_data
 
-        def helper_decode_feedback_16b_float(data: list) -> list:
+        def _helper_decode_feedback_16b_float(data: list) -> list:
             """Decodes pairs of uint16 registers into IEEE 754 floats.
 
             Args:
@@ -308,7 +328,7 @@ class CommandHandler(ModbusMap):
                     decoded_data.append(round(float_value, 2))
             return decoded_data
 
-        def helper_decode_feedback_16b_uint32(data: list) -> list:
+        def _helper_decode_feedback_16b_uint32(data: list) -> list:
             """Decodes bit-field fields transported as pairs of uint16 registers.
 
             Firmware packs the low 16 bits at the even register and the
@@ -332,7 +352,7 @@ class CommandHandler(ModbusMap):
                     decoded_data.append(uint32_value)
             return decoded_data
 
-        def helper_decode_feedback_signed_16b(data: Any) -> Any:
+        def _helper_decode_feedback_signed_16b(data: Any) -> Any:
             """Decodes uint16 value(s) into signed 16-bit integers.
 
             Args:
@@ -374,7 +394,7 @@ class CommandHandler(ModbusMap):
         # Route it to the uint32 helper so bit flags like DRV_FAULT=0x20 survive intact —
         # the multiplier=2 path would otherwise reinterpret the bytes as IEEE float.
         if modbus_key in ("feedback_actuator_error_reg", "feedback_motor_error_reg"):
-            decoded_data = helper_decode_feedback_16b_uint32(feedback_data)
+            decoded_data = _helper_decode_feedback_16b_uint32(feedback_data)
             return decoded_data
 
         # Master status record and per-motor status/flags are unsigned codes and
@@ -389,9 +409,9 @@ class CommandHandler(ModbusMap):
 
         match ModbusMap().data_type_multiplier_map[modbus_key]:
             case 0.5:
-                decoded_data = helper_decode_feedback_16b_8b(feedback_data)
+                decoded_data = _helper_decode_feedback_16b_8b(feedback_data)
             case 2:
-                decoded_data = helper_decode_feedback_16b_float(feedback_data)
+                decoded_data = _helper_decode_feedback_16b_float(feedback_data)
             case 1:
                 # Ensure feedback_data is interpreted as int16_t (signed 16-bit integers)
                 decoded_data = [((v + 2**15) % 2**16 - 2**15) for v in feedback_data]
@@ -486,7 +506,7 @@ class CommandHandler(ModbusMap):
         Args:
             config_reg: List of packed 16-bit registers (see the
                 ``CommandHandler`` helper below or
-                ``ArtusAPI.string_to_registers``) representing
+                ``ArtusAPI._string_to_registers``) representing
                 config_value.
             config_value: The raw string being written; used only for its
                 length.

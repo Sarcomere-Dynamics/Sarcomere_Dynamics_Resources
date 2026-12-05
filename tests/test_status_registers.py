@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import unittest
+import warnings
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -168,7 +169,17 @@ class TestStatusGetters(unittest.TestCase):
 
     def test_read_by_address(self):
         api, _ = make_api(self.dex, {790: [0x0008] + [0] * 22})
-        self.assertEqual(api.get_feedback_data(790)["thumb_d3_1"], ["NO_RESPONSE"])
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            out = api.get_feedback_data(790)
+        self.assertEqual(out["thumb_d3_1"], ["NO_RESPONSE"])
+        self.assertTrue(
+            any(
+                issubclass(w.category, UserWarning)
+                and "get_motor_flags()" in str(w.message)
+                for w in caught
+            )
+        )
 
     def test_robot_without_motor_map_returns_none(self):
         robot = SimpleNamespace(

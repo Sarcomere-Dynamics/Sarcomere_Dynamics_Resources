@@ -145,16 +145,19 @@ class ArtusLite(ArtusBase):
         # set sensors
         self.available_feedback_types = [
             "feedback_position_start_reg",
-            "feedback_force_start_reg",
+            "feedback_effort_start_reg",
             "feedback_velocity_start_reg",
         ]
 
-        # speeds (deg/s)
+        # speeds
+        self.speed_unit = "deg/s"
         self.max_velocity = 300
         self.min_velocity = 0
         self.default_velocity = 150
 
-        # forces (N)
-        self.max_force = 150
-        self.min_force = 0
-        self.default_force = 57
+        # effort: joint force
+        self.effort_kind = "force"
+        self.effort_unit = "N"
+        self.max_effort = 150
+        self.min_effort = 0
+        self.default_effort = 57

@@ -23,6 +23,20 @@ Add `--assume-awake` if another program has already started the hand, so `wake_u
 For each rate it prints the achieved rate, period statistics, round-trip latency, how late the rate
 limiter released each send, and the share of reads that returned unchanged feedback.
 
+### With and without the data log
+
+The [data log](/docs/guide/data_logging.md) is on during the benchmark, so the achieved rate is
+the rate with every target and feedback value written to `data.csv`. Each rate's line reports the
+rows it wrote, and the rate's start and end are marked in the `event` column. Run again with
+`--no-data-log` for the baseline and compare the two:
+
+```bash
+python3 timing_benchmark.py --sweep 100 250 500                  # data log on
+python3 timing_benchmark.py --sweep 100 250 500 --no-data-log    # baseline
+```
+
+`--data-log-dir <dir>` writes the data log there instead of `./artus_data_logs`.
+
 ## Turn the timing log on in your own code
 
 Either in the constructor:

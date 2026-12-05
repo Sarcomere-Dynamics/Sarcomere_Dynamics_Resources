@@ -9,8 +9,10 @@
 # See the LICENSE file in the repository for full details.
 
 import logging
+import warnings
 
 from ...common.artus_protocol_robots import ROBOT_EFFORT, ROBOT_SPEED
+from ...common.legacy import LegacyName
 from ...common.modbus_map import ModbusMap
 
 """Base robot model shared by all ARTUS BLDC-actuated hand variants."""
@@ -20,7 +22,7 @@ class ArtusBase:
     """Base class defining joint layout, limits, and the ``Joint`` data model.
 
     Subclasses (ArtusTalos, ArtusLite, ArtusScorpion, ArtusDex, ...) extend
-    this with force sensor configuration and velocity/force defaults.
+    this with force sensor configuration and velocity/effort defaults.
 
     Attributes:
         force_sensors: Dict of per-finger force sensor data, or None if the
@@ -78,7 +80,7 @@ class ArtusBase:
             self.logger = logger
         self.available_feedback_types = [
             "feedback_position_start_reg",
-            "feedback_force_start_reg",
+            "feedback_effort_start_reg",
             "feedback_velocity_start_reg",
             "feedback_temperature_start_reg",
             "feedback_voltage_start_reg",
@@ -96,6 +98,9 @@ class ArtusBase:
         # diagnostics registers (710+). None = the robot's firmware does not
         # expose them (or they are not mapped yet).
         self.motor_names: list[str] | None = None
+        # Unit of joint position, target and feedback. A prismatic robot
+        # overrides it (Scorpion: jaw stroke in mm).
+        self.position_unit = "deg"
 
         class Joint:
             """Mutable state container for a single joint's targets and feedback."""
@@ -107,7 +112,7 @@ class ArtusBase:
                 max_angle: int,
                 default_angle: int,
                 target_angle: int,
-                target_force: int,
+                target_effort: int,
                 temperature: int,
                 joint_rotation_direction: int,
             ):
@@ -119,7 +124,8 @@ class ArtusBase:
                     max_angle: Maximum allowed target angle (or stroke).
                     default_angle: Default (home) angle.
                     target_angle: Initial target angle.
-                    target_force: Initial target force.
+                    target_effort: Initial target effort (torque or force,
+                        depending on the robot).
                     temperature: Initial feedback temperature value.
                     joint_rotation_direction: +1/-1 multiplier applied to
                         target angles.
@@ -129,12 +135,12 @@ class ArtusBase:
                 self.max_angle = max_angle
                 self.default_angle = default_angle
                 self.target_angle = target_angle
-                self.target_force = target_force
+                self.target_effort = target_effort
                 # Effort range for this joint; None until the robot model loads
                 # it (ArtusBase._load_effort_ranges).
-                self.max_force = None
-                self.min_force = None
-                self.default_force = None
+                self.max_effort = None
+                self.min_effort = None
+                self.default_effort = None
                 # Speed range for this joint, in the robot's speed unit; None
                 # until the robot model loads it (ArtusBase._load_speed_ranges).
                 self.max_velocity = None
@@ -144,7 +150,7 @@ class ArtusBase:
                 self.feedback_angle = 0
                 self.feedback_current = 0
                 self.feedback_velocity = 0
-                self.feedback_force = 0.0
+                self.feedback_effort = 0.0
                 self.feedback_temperature = temperature
                 self.joint_rotation_direction = joint_rotation_direction
 
@@ -156,6 +162,13 @@ class ArtusBase:
                     + "Target Angle: "
                     + str(self.target_angle)
                 )
+
+            # v3.0.3 names of the effort fields, read and written through
+            target_force = LegacyName("target_effort")
+            feedback_force = LegacyName("feedback_effort")
+            max_force = LegacyName("max_effort")
+            min_force = LegacyName("min_effort")
+            default_force = LegacyName("default_effort")
 
         self.Joint = Joint
 
@@ -177,7 +190,7 @@ class ArtusBase:
                 max_angle=self.joint_max_angles[joint_index],
                 default_angle=0,
                 target_angle=0,
-                target_force=0,
+                target_effort=0,
                 temperature=0,
                 joint_rotation_direction=self.joint_rotation_directions[joint_index],
             )
@@ -191,8 +204,30 @@ class ArtusBase:
             self.joint_forces,
         )
 
+    def _effort_from_target_dict(self, target_data: dict):
+        """Returns the effort value from a joint target dict, or None if absent.
+
+        Accepts ``target_effort`` (preferred) or the legacy ``target_force``.
+        If both are present, ``target_effort`` is used.
+
+        Args:
+            target_data: Per-joint target dict from ``set_joint_targets``.
+
+        Returns:
+            The effort value, or None if neither key is present.
+        """
+        if "target_effort" in target_data:
+            if "target_force" in target_data:
+                self.logger.debug(
+                    "Both target_effort and target_force set; using target_effort"
+                )
+            return target_data["target_effort"]
+        if "target_force" in target_data:
+            return target_data["target_force"]
+        return None
+
     def set_joint_targets(self, joints: dict):
-        """Sets target angle/velocity/force on joints, addressed by index.
+        """Sets target angle/velocity/effort on joints, addressed by index.
 
         Sorts the input by joint index (skipping the sort for a single-item
         dict), applies each joint's rotation direction to target_angle, and
@@ -201,13 +236,14 @@ class ArtusBase:
         Args:
             joints: Dict keyed by arbitrary key, each value a dict
                 containing an ``index`` and any combination of
-                ``target_angle``, ``target_velocity``, ``target_force``.
-                Entries whose index is out of range are skipped.
+                ``target_angle``, ``target_velocity``, ``target_effort``
+                or the legacy ``target_force``. Entries whose index is
+                out of range are skipped.
 
         Returns:
             Bitmask of which control types were set: bit 2 (0b100) for
             target_angle, bit 1 (0b10) for target_velocity, bit 0 (0b1) for
-            target_force.
+            target_effort.
         """
         # verify that items are in order of index
         available_control = 0
@@ -250,20 +286,18 @@ class ArtusBase:
                 self.logger.debug(
                     f"Setting target velocity for {self.joint_names[target_data['index']]} to {target_data['target_velocity']}"
                 )
-            if "target_force" in target_data:
+            effort = self._effort_from_target_dict(target_data)
+            if effort is not None:
                 available_control |= 0b1
-                self.hand_joints[
-                    self.joint_names[target_data["index"]]
-                ].target_force = target_data["target_force"]
-                self.logger.debug(
-                    f"Setting target force for {self.joint_names[target_data['index']]} to {target_data['target_force']}"
-                )
+                joint_name = self.joint_names[target_data["index"]]
+                self.hand_joints[joint_name].target_effort = effort
+                self.logger.debug(f"Setting target effort for {joint_name} to {effort}")
         self._check_joint_limits(self.hand_joints)
 
         return available_control
 
     def set_joint_targets_by_name(self, joints: dict):
-        """Sets target angle/velocity/force on joints, addressed by name.
+        """Sets target angle/velocity/effort on joints, addressed by name.
 
         Applies each joint's rotation direction to target_angle and clamps
         the results to the configured joint limits.
@@ -271,13 +305,14 @@ class ArtusBase:
         Args:
             joints: Dict keyed by joint name, each value a dict
                 containing any combination of ``target_angle``,
-                ``target_velocity``, ``target_force``. Names not in
-                ``self.joint_names`` are skipped.
+                ``target_velocity``, ``target_effort`` or the legacy
+                ``target_force``. Names not in ``self.joint_names`` are
+                skipped.
 
         Returns:
             Bitmask of which control types were set: bit 2 (0b100) for
             target_angle, bit 1 (0b10) for target_velocity, bit 0 (0b1) for
-            target_force.
+            target_effort.
         """
         available_control = 0
         # set values based on names
@@ -306,12 +341,11 @@ class ArtusBase:
                 self.logger.debug(
                     f"Setting target velocity for {name} to {target_data['target_velocity']}"
                 )
-            if "target_force" in target_data:
+            effort = self._effort_from_target_dict(target_data)
+            if effort is not None:
                 available_control |= 0b1
-                self.hand_joints[name].target_force = target_data["target_force"]
-                self.logger.debug(
-                    f"Setting target force for {name} to {target_data['target_force']}"
-                )
+                self.hand_joints[name].target_effort = effort
+                self.logger.debug(f"Setting target effort for {name} to {effort}")
 
         self._check_joint_limits(self.hand_joints)
 
@@ -349,14 +383,14 @@ class ArtusBase:
 
         The numbers come from ``common/artus_protocol_robots.py``, which is
         generated from the same protocol definitions the firmware is built
-        from. "Effort" is what the ``target_force`` / ``feedback_force``
+        from. "Effort" is what the ``target_effort`` / ``feedback_effort``
         fields carry: joint torque [Nm] on Dex and Talos, force [N] on
         Scorpion. Nothing here converts effort to motor current; the
         firmware does that and enforces the current limits.
 
-        Sets ``effort_kind`` / ``effort_unit``, each joint's ``max_force`` /
-        ``min_force`` / ``default_force``, and the robot-wide ``max_force``
-        (largest joint maximum), ``min_force`` and ``default_force``
+        Sets ``effort_kind`` / ``effort_unit``, each joint's ``max_effort`` /
+        ``min_effort`` / ``default_effort``, and the robot-wide ``max_effort``
+        (largest joint maximum), ``min_effort`` and ``default_effort``
         (smallest joint default).
 
         Args:
@@ -376,12 +410,17 @@ class ArtusBase:
         self.effort_kind = effort["kind"]
         self.effort_unit = effort["unit"]
         for name, joint in self.hand_joints.items():
-            joint.max_force = by_name[name]["max"]
-            joint.min_force = 0.0
-            joint.default_force = by_name[name]["default"]
-        self.max_force = max(j.max_force for j in self.hand_joints.values())
-        self.min_force = 0.0
-        self.default_force = min(j.default_force for j in self.hand_joints.values())
+            joint.max_effort = by_name[name]["max"]
+            joint.min_effort = 0.0
+            joint.default_effort = by_name[name]["default"]
+        self.max_effort = max(j.max_effort for j in self.hand_joints.values())
+        self.min_effort = 0.0
+        self.default_effort = min(j.default_effort for j in self.hand_joints.values())
+
+    # v3.0.3 names of the robot-wide effort range, read and written through
+    max_force = LegacyName("max_effort")
+    min_force = LegacyName("min_effort")
+    default_force = LegacyName("default_effort")
 
     def _load_speed_ranges(self, robot_key: str):
         """Loads this robot's speed unit and per-joint speed range.
@@ -420,8 +459,8 @@ class ArtusBase:
             j.default_velocity for j in self.hand_joints.values()
         )
 
-    def _check_joint_forces(self, joints):
-        """Clamps joint force values to each joint's max_force/min_force.
+    def _check_joint_effort(self, joints):
+        """Clamps joint effort values to each joint's max_effort/min_effort.
 
         Note:
             Indexes ``joints`` positionally via ``joint.index``. The limits
@@ -430,18 +469,31 @@ class ArtusBase:
             used. Not called by the API today.
 
         Args:
-            joints: Indexable collection of force values, addressed by
+            joints: Indexable collection of effort values, addressed by
                 ``joint.index``; mutated in place.
 
         Returns:
             The same ``joints`` collection, with values clamped.
         """
         for joint in self.hand_joints.values():
-            joints[joint.index] = min(joints[joint.index], joint.max_force)
+            joints[joint.index] = min(joints[joint.index], joint.max_effort)
             # TODO logging
-            joints[joint.index] = max(joints[joint.index], joint.min_force)
+            joints[joint.index] = max(joints[joint.index], joint.min_effort)
             # TODO logging
         return joints
+
+    def _check_joint_forces(self, joints):
+        """Legacy alias of :meth:`_check_joint_effort`.
+
+        .. deprecated::
+            Use :meth:`_check_joint_effort` instead.
+        """
+        warnings.warn(
+            "_check_joint_forces() is legacy; use _check_joint_effort()",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return self._check_joint_effort(joints)
 
     def set_home_position(self):
         """Builds a joint command dict targeting each joint's default angle.
@@ -499,8 +551,11 @@ class ArtusBase:
                 for name, joint_data in self.hand_joints.items():
                     if modbus_key == "feedback_position_start_reg":
                         joint_data.feedback_angle = feedback_package[joint_data.index]
-                    elif modbus_key == "feedback_force_start_reg":
-                        joint_data.feedback_force = feedback_package[joint_data.index]
+                    elif modbus_key in (
+                        "feedback_effort_start_reg",
+                        "feedback_force_start_reg",
+                    ):
+                        joint_data.feedback_effort = feedback_package[joint_data.index]
                     elif modbus_key == "feedback_temperature_start_reg":
                         joint_data.feedback_temperature = feedback_package[
                             joint_data.index

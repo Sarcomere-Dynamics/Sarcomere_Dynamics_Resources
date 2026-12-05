@@ -41,13 +41,16 @@ class ArtusScorpion(ArtusBase):
             logger=logger or None,
         )
 
+        # the single joint is the jaw stroke
+        self.position_unit = "mm"
+
         # one motor board per joint, in joint order (per-motor registers 710+)
         self.motor_names = list(self.joint_names)
 
         # set sensors
         self.available_feedback_types = [
             "feedback_position_start_reg",
-            "feedback_force_start_reg",
+            "feedback_effort_start_reg",
             "feedback_velocity_start_reg",
         ]
 
@@ -86,12 +89,13 @@ class ArtusScorpion(ArtusBase):
             joints: Dict keyed by joint name, expected to contain
                 'gripper_joint' (or 'thumb_spread' as a fallback key) mapped
                 to a dict with any combination of ``target_angle``,
-                ``target_velocity``, ``target_force``.
+                ``target_velocity``, ``target_effort`` or the legacy
+                ``target_force``.
 
         Returns:
             Bitmask of which control types were set: bit 2 (0b100) for
             target_angle, bit 1 (0b10) for target_velocity, bit 0 (0b1) for
-            target_force.
+            target_effort.
         """
         # verify that items are in order of index
         available_control = 0
@@ -123,12 +127,11 @@ class ArtusScorpion(ArtusBase):
             self.logger.info(
                 f"Setting target velocity for {name} to {target_data['target_velocity']}"
             )
-        if "target_force" in target_data:
+        effort = self._effort_from_target_dict(target_data)
+        if effort is not None:
             available_control |= 0b1
-            self.hand_joints[name].target_force = target_data["target_force"]
-            self.logger.info(
-                f"Setting target force for {name} to {target_data['target_force']}"
-            )
+            self.hand_joints[name].target_effort = effort
+            self.logger.info(f"Setting target effort for {name} to {effort}")
 
         self._check_joint_limits(self.hand_joints)
 

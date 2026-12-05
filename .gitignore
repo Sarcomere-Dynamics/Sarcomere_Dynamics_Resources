@@ -31,6 +31,8 @@ gripper_force_demo/
 
 # Timing debug logs (artusapi.debug.TimingRecorder)
 artus_timing_logs/
+# Data logs (artusapi.data_log.DataLogger)
+artus_data_logs/
 
 # Dex command-tracking sessions (tests/dex_tracking/dex_tracking.py)
 dex_tracking_logs/

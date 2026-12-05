@@ -22,10 +22,15 @@ All systems using the ARTUS BLDC Driver require the following steps every time t
 
 The system uses the following closed-loop, cascaded PID control scheme.
 This allows for position, velocity and torque control.
-For fingered systems, the joint targets are in the following units:
+For fingered systems (ARTUS Talos, ARTUS Dex), the joint targets are in the following units:
 
 - Position : degrees
 - Velocity : degrees/s
-- Force : Newtons (N)
+- Effort : newton-metres (Nm)
+
+For the Scorpion system, the joint targets are in the following units:
+- Position : mm
+- Velocity : mm/s
+- Effort : newtons (N)
 
 ![Cascaded PID Control Block Diagram](/docs/assets/images/hardware/cascaded_pid.svg)

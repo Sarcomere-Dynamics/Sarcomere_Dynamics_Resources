@@ -42,3 +42,17 @@ debug:
     enabled: false
     output_dir: './artus_timing_logs'
     record_payloads: true   # false = timing only, no targets/feedback
+
+# Data log (artusapi.data_log.DataLogger): the hand's targets and feedback as a
+# table, one CSV column per joint and quantity (target.position.<joint>,
+# feedback.effort.<joint>, ...), with the unit of each column in schema.json.
+# Each run writes a new session-<date>-<time> directory under output_dir.
+# When data.csv reaches max_size_mb it becomes data.1.csv (overwriting the
+# previous one) and a new data.csv starts, so a session never holds more than
+# (backup_count + 1) * max_size_mb. backup_count: 0 truncates data.csv and
+# starts it over; max_size_mb: null removes the cap.
+data_log:
+  enabled: false
+  output_dir: './artus_data_logs'
+  max_size_mb: 100
+  backup_count: 1

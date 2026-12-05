@@ -111,15 +111,15 @@ def log_motor_feedback(artusapi, logger):
         logger: Logger to write the summary to.
     """
     temperatures = artusapi.get_joint_temperatures()
-    forces = artusapi.get_joint_forces()
-    if not temperatures or not forces:
+    efforts = artusapi.get_joint_effort()
+    if not temperatures or not efforts:
         logger.warning("Motor feedback unavailable")
         return
     hottest = max(temperatures, key=temperatures.get)
-    strongest = max(forces, key=lambda name: abs(forces[name]))
+    strongest = max(efforts, key=lambda name: abs(efforts[name]))
     logger.info(
         f"Motor monitor: max temperature {temperatures[hottest]} C on {hottest}"
-        f" | max force {forces[strongest]:.2f} N on {strongest}"
+        f" | max effort {efforts[strongest]:.2f} on {strongest}"
     )
 
 

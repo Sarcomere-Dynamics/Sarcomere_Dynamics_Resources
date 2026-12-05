@@ -17,6 +17,10 @@ on, then prints the achieved rate, period jitter, round-trip latency and how
 often the hand returned unchanged feedback. The full per-transaction log is
 left in the session directory printed at the start.
 
+The data log (artusapi.data_log) is on as well, so the rate measured is the
+rate with every target and feedback value being written to data.csv. Run
+once more with --no-data-log for the baseline without it.
+
 Modes:
     read       Read joint positions every cycle (FC 0x03). Sends no targets,
                so the hand does not move. Default.
@@ -28,6 +32,7 @@ Examples:
     python3 timing_benchmark.py --rate 250 --duration 10
     python3 timing_benchmark.py --rate 500 --mode readwrite
     python3 timing_benchmark.py --sweep 100 250 500 1000
+    python3 timing_benchmark.py --rate 500 --no-data-log
 """
 # ------------------------------------------------------------------------------
 # ---------------------------- Import Libraries --------------------------------
@@ -64,6 +69,10 @@ def run(api: ArtusAPI, rate_hz: float, duration_s: float, mode: str) -> None:
     api.timing.mark(
         "benchmark_start", rate_hz=rate_hz, mode=mode, duration_s=duration_s
     )
+    data_log = api.data_log
+    if data_log is not None:
+        data_log.mark(f"benchmark_start {rate_hz:g} Hz {mode}")
+        rows_before = data_log.row_count
     cycles = 0
     start = time.perf_counter()
     while time.perf_counter() - start < duration_s:
@@ -74,10 +83,16 @@ def run(api: ArtusAPI, rate_hz: float, duration_s: float, mode: str) -> None:
         cycles += 1
     elapsed = time.perf_counter() - start
     api.timing.mark("benchmark_end", rate_hz=rate_hz, cycles=cycles)
+    if data_log is not None:
+        data_rows = data_log.row_count - rows_before
+        data_log.mark(f"benchmark_end {rate_hz:g} Hz {mode}")
 
+    data_note = (
+        f", data log on: {data_rows} rows" if data_log is not None else ", data log off"
+    )
     print(
-        f"\nasked {rate_hz:g} Hz ({mode}): {cycles} cycles in {elapsed:.2f} s "
-        f"= {cycles / elapsed:.1f} Hz"
+        f"\nasked {rate_hz:g} Hz ({mode}{data_note}): {cycles} cycles in "
+        f"{elapsed:.2f} s = {cycles / elapsed:.1f} Hz"
     )
     print(api.timing.format_summary())
 
@@ -96,6 +111,14 @@ def main() -> None:
     parser.add_argument("--config", default=None, help="robot_config.yaml to use")
     parser.add_argument("--log-dir", default=None, help="directory for the timing log")
     parser.add_argument(
+        "--data-log-dir", default=None, help="directory for the data log"
+    )
+    parser.add_argument(
+        "--no-data-log",
+        action="store_true",
+        help="run without the data log, for a baseline to compare against",
+    )
+    parser.add_argument(
         "--assume-awake",
         action="store_true",
         help="skip wake_up(): the hand was already started by another program",
@@ -107,6 +130,7 @@ def main() -> None:
         config_file=args.config,
         communication_frequency=rates[0],
         timing_log=args.log_dir or True,
+        data_log=False if args.no_data_log else (args.data_log_dir or True),
     )
     try:
         if args.assume_awake:
@@ -116,6 +140,8 @@ def main() -> None:
         for rate in rates:
             run(api, rate, args.duration, args.mode)
         print(f"\nFull log: {api.timing.output_dir}")
+        if api.data_log is not None:
+            print(f"Data log: {api.data_log.output_dir}")
     finally:
         api.disconnect()
 

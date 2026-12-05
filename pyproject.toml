@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "artusapi"
-version = "3.0.3"
+version = "3.0.4"
 description = "ArtusAPI for controlling ARTUS robots by Sarcomere Dynamics Inc."
 readme = "README.md"
 license-files = ["LICENSE"]

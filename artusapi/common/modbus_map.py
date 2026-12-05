@@ -27,6 +27,9 @@ class ModbusMap:  # Artus Generic Modbus Map
         SCALAR_FEEDBACK_KEYS: Whole-hand fields (not one sample per joint).
             Maps register key to a log label. Register count is
             ``data_type_multiplier_map[key]`` with no joint multiplier.
+        FEEDBACK_GETTERS: Canonical feedback key to the ArtusAPI named
+            getter users should call. ``slave_id_reg`` is omitted (no named
+            getter).
         FINGERTIP_FEEDBACK_KEY: Key for x/y/z per fingertip force sensor.
         FINGERTIP_AXIS_NAMES: Axis order of each fingertip sample.
         FINGERTIP_AXES: Number of axes per fingertip sensor.
@@ -45,6 +48,22 @@ class ModbusMap:  # Artus Generic Modbus Map
             "feedback_avg_temperature_start_reg": "Average temperature",
             "slave_id_reg": "slave_id_reg",
         }
+        # Canonical feedback key -> ArtusAPI public getter. Looked up after
+        # canonicalize_reg_key, so legacy force keys resolve here too.
+        self.FEEDBACK_GETTERS = {
+            "feedback_position_start_reg": "get_joint_angles",
+            "feedback_velocity_start_reg": "get_joint_speeds",
+            "feedback_effort_start_reg": "get_joint_effort",
+            "feedback_temperature_start_reg": "get_joint_temperatures",
+            "feedback_force_sensor_start_reg": "get_fingertip_forces",
+            "feedback_voltage_start_reg": "get_voltage",
+            "feedback_avg_temperature_start_reg": "get_avg_temperature",
+            "feedback_actuator_error_reg": "get_error_report",
+            "feedback_fault_reg": "get_fault_report",
+            "feedback_motor_error_reg": "get_motor_error_report",
+            "feedback_motor_status_reg": "get_motor_status",
+            "feedback_motor_flags_reg": "get_motor_flags",
+        }
         self.FINGERTIP_FEEDBACK_KEY = "feedback_force_sensor_start_reg"
         # Master status record (registers 700-704): fault + last command result.
         # A fixed block, not per joint. Layout: protocol_codes.py / firmware
@@ -60,22 +79,31 @@ class ModbusMap:  # Artus Generic Modbus Map
         )
         self.FINGERTIP_AXIS_NAMES = ("x", "y", "z")
         self.FINGERTIP_AXES = 3
+        # Python key names owned by artusapi; the protocol only specifies
+        # register addresses 50 / 250. Old "force" names remain in the maps
+        # as aliases so existing call sites keep working.
+        self.LEGACY_REG_ALIASES = {
+            "target_force_start_reg": "target_effort_start_reg",
+            "feedback_force_start_reg": "feedback_effort_start_reg",
+        }
 
         self.modbus_reg_map = {
             # size is 16b
             "command_register": 0,  # input command register
             # size is byte
             "target_position_start_reg": 1,  # input target position registers
-            # size is float
-            "target_force_start_reg": 50,  # input target force registers
+            # size is float (effort: torque Nm or force N)
+            "target_effort_start_reg": 50,
+            "target_force_start_reg": 50,  # legacy alias of target_effort_start_reg
             # size is 16b
             "target_velocity_start_reg": 150,  # input target velocity registers
             # size is 16b
             "feedback_register": 200,  # input feedback registers
             # size is byte
             "feedback_position_start_reg": 201,  # input feedback position registers
-            # size is float
-            "feedback_force_start_reg": 250,  # input feedback force registers
+            # size is float (effort: torque Nm or force N)
+            "feedback_effort_start_reg": 250,
+            "feedback_force_start_reg": 250,  # legacy alias of feedback_effort_start_reg
             # size is 16b
             "feedback_velocity_start_reg": 350,  # input feedback velocity registers
             # size is byte
@@ -107,16 +135,18 @@ class ModbusMap:  # Artus Generic Modbus Map
             "command_register": 1,  # input command register
             # size is byte
             "target_position_start_reg": 0.5,  # input target position registers
-            # size is float
-            "target_force_start_reg": 2,  # input target force registers
+            # size is float (effort: torque Nm or force N)
+            "target_effort_start_reg": 2,
+            "target_force_start_reg": 2,  # legacy alias of target_effort_start_reg
             # size is 16b
             "target_velocity_start_reg": 1,  # input feedback velocity registers
             # size is 16b
             "feedback_register": 1,  # input feedback registers
             # size is byte
             "feedback_position_start_reg": 0.5,  # input feedback position registers
-            # size is float
-            "feedback_force_start_reg": 2,  # input feedback force registers
+            # size is float (effort: torque Nm or force N)
+            "feedback_effort_start_reg": 2,
+            "feedback_force_start_reg": 2,  # legacy alias of feedback_effort_start_reg
             # size is 16b
             "feedback_velocity_start_reg": 1,  # input feedback velocity registers
             # size is byte
@@ -175,6 +205,17 @@ class ModbusMap:  # Artus Generic Modbus Map
         if feedback_reg_key == self.FINGERTIP_FEEDBACK_KEY:
             return math.ceil(multiplier * number_of_sensors * self.FINGERTIP_AXES)
         return math.ceil(multiplier * number_of_joints)
+
+    def canonicalize_reg_key(self, key):
+        """Maps a legacy register key to its current name.
+
+        Args:
+            key: A key from ``modbus_reg_map`` (or a legacy alias of one).
+
+        Returns:
+            The canonical key. Unrecognized names are returned unchanged.
+        """
+        return self.LEGACY_REG_ALIASES.get(key, key)
 
 
 class ActuatorState(Enum):
